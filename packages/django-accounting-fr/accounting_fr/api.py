@@ -73,6 +73,16 @@ class SaleLine:
     vat_rate: Decimal = Decimal("0.2000")
     kind: str = "goods"
     analytic: str = ""  # code de section analytique (facultatif)
+    account_code: str = ""  # compte de produit propre (ex. 706100 par famille d'articles) ; vide : celui des paramètres
+
+
+def _sale_account(code: str, default):
+    if not code:
+        return default
+    account = Account.objects.filter(code=code).first()
+    if account is None:
+        raise AccountingError(f"Compte de vente {code} absent du plan comptable.")
+    return account
 
 
 def _vat_account(rate):
@@ -101,13 +111,17 @@ def _sale_lines(conf, customer: Party, lines: list[SaleLine], prices_include_tax
     La base de chaque taux est ensuite répartie entre ventes, port et prestations. Sauf option pour la
     TVA sur les débits, la TVA des prestations de services est exigible à l'encaissement : elle reste en
     attente (4458) jusqu'au paiement (voir `_release_pending_vat`).
+
+    Une ligne qui porte son `account_code` est créditée sur ce compte (une ligne d'écriture par nature, section
+    et compte) ; la TVA reste calculée sur la base de chaque taux, tous comptes confondus.
     """
     accounts = {"goods": conf.sales_account, "shipping": conf.shipping_account, "services": conf.sales_account}
     by_rate = defaultdict(lambda: defaultdict(lambda: ZERO))
     for line in lines:
         if line.kind not in accounts:
             raise AccountingError(f"Nature de ligne inconnue : {line.kind}")
-        by_rate[Decimal(line.vat_rate).quantize(Decimal("0.0001"))][(line.kind, line.analytic or "")] += Decimal(line.amount)
+        cle = (line.kind, line.analytic or "", line.account_code or "")
+        by_rate[Decimal(line.vat_rate).quantize(Decimal("0.0001"))][cle] += Decimal(line.amount)
     result, total = [], ZERO
     for rate, kinds in sorted(by_rate.items(), reverse=True):
         if prices_include_tax:
@@ -121,12 +135,14 @@ def _sale_lines(conf, customer: Party, lines: list[SaleLine], prices_include_tax
             vat = q(base * rate)
             ttc = base + vat
         total += ttc
-        for (kind, section), amount in sorted(bases.items(), key=lambda item: (("goods", "services", "shipping").index(item[0][0]), item[0][1])):
+        ordre = ("goods", "services", "shipping")
+        for (kind, section, code), amount in sorted(bases.items(), key=lambda item: (ordre.index(item[0][0]), item[0][1:])):
             if amount:
-                result.append(Line(accounts[kind], credit=amount, label=f"{KIND_LABELS[kind]} {percent(rate)} %",
-                                   vat_rate=rate, analytic=_section(section)))
+                result.append(Line(_sale_account(code, accounts[kind]), credit=amount,
+                                   label=f"{KIND_LABELS[kind]} {percent(rate)} %", vat_rate=rate,
+                                   analytic=_section(section)))
         if vat:
-            base_services = sum((v for (k, _), v in bases.items() if k == "services"), ZERO) if not conf.vat_on_debits else ZERO
+            base_services = sum((v for (k, _, _), v in bases.items() if k == "services"), ZERO) if not conf.vat_on_debits else ZERO
             vat_services = _split(vat, {"services": base_services, "other": base - base_services})["services"] \
                 if base_services else ZERO
             if vat - vat_services:

@@ -123,6 +123,9 @@ reportés à part). Export CSV. Document de pilotage, pas les comptes annuels.
 - Sections analytiques (`AnalyticSection`) sur les lignes de charges et de produits : à la saisie, par l'API
   (`SaleLine(analytic="WEB")`, `PurchaseLine(analytic=...)`) ou après validation depuis l'écriture (hors empreinte).
   `/analytique/` : produits, charges et résultat par section.
+- Compte de produit par ligne de vente : `SaleLine(account_code="707100")` (par exemple selon la famille d'articles) ;
+  vide, le compte des paramètres (ventes ou port). Le compte doit exister au plan comptable ; la TVA reste calculée par
+  taux sur toute la facture, et l'avoir reprend les comptes de la vente.
 
 ## Comptes annuels
 

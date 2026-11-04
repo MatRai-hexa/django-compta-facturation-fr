@@ -130,6 +130,28 @@ class ApiTest(TestCase):
         customer_line = txn.entries.get(account__code="411000")
         self.assertEqual((customer_line.auxiliary_code, customer_line.auxiliary_label), ("C001", "Dupont SARL"))
 
+    def test_sale_lines_with_their_own_account(self):
+        """Compte de produit par ligne (ex. par famille d'articles) ; vide : celui des paramètres ; TVA par taux."""
+        Account.objects.create(code="707100", name="Ventes de pièces d'usure", account_type="revenue")
+        Account.objects.create(code="706100", name="Prestations d'atelier", account_type="revenue")
+        txn = api.post_sale("invoice:9", TODAY, "F-9", "F-9", CUSTOMER, [
+            api.SaleLine(Decimal("60.00"), account_code="707100"),
+            api.SaleLine(Decimal("15.00"), account_code="707100"),
+            api.SaleLine(Decimal("25.00")),
+            api.SaleLine(Decimal("50.00"), kind="services", account_code="706100"),
+        ], prices_include_tax=False)
+        soldes = balances(txn)
+        self.assertEqual((soldes["707100"], soldes["707000"], soldes["706100"]),
+                         (Decimal("-75.00"), Decimal("-25.00"), Decimal("-50.00")))
+        self.assertEqual(soldes["411000"], Decimal("180.00"))
+        self.assertEqual(sum(soldes.values(), Decimal("0")), Decimal("0"))
+        with self.assertRaisesMessage(AccountingError, "Compte de vente 709999 absent du plan comptable"):
+            api.post_sale("invoice:10", TODAY, "F-10", "F-10", CUSTOMER,
+                          [api.SaleLine(Decimal("10.00"), account_code="709999")], prices_include_tax=False)
+        # l'avoir reprend les comptes de la vente
+        avoir = api.post_credit_note("credit:9", "invoice:9", TODAY, "A-9", "Avoir A-9")
+        self.assertEqual(balances(avoir)["707100"], Decimal("75.00"))
+
     def test_prices_excluding_tax(self):
         txn = api.post_sale("invoice:8", TODAY, "F-8", "F-8", CUSTOMER, [api.SaleLine(Decimal("100.00"))],
                             prices_include_tax=False)
