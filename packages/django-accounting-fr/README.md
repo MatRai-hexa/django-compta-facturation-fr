@@ -60,6 +60,26 @@ api.entries_for("invoice", "F-001")     # écritures liées à la pièce
 - Une erreur de paramétrage (taux de TVA sans compte, exercice clôturé…) lève
   `api.AccountingError`.
 
+### Acomptes et ventes par territoire (0.4.0)
+
+```python
+# Facture d'acompte : 411 TTC / 419100 HT + TVA (collectée si encaissé, sinon en attente jusqu'au paiement)
+api.post_deposit("invoice:F-002", day, "F-002", "Acompte commande 42", customer,
+                 [api.SaleLine(Decimal("360.00"), Decimal("0.20"))], received=True, document=("deposit", 42))
+# Facture finale : l'acompte se déduit par une ligne négative sur 419100 (passée au débit)
+api.post_sale("invoice:F-003", day, "F-003", "Facture F-003", customer,
+              [api.SaleLine(Decimal("1000.00"), Decimal("0.20")),
+               api.SaleLine(Decimal("-300.00"), Decimal("0.20"), account_code="419100")],
+              prices_include_tax=False, territory="france")
+```
+
+- TVA d'un acompte (CGI art. 269-2) : exigible à l'encaissement, pour les livraisons de biens depuis le
+  1er janvier 2023 comme pour les prestations ; dès la facture d'acompte pour des prestations avec l'option pour
+  les débits.
+- `territory` (`france`, `eu`, `export`) : compte « Ventes dans l'UE » (707200) ou « Ventes à l'export » (707300)
+  des paramètres pour les lignes sans compte propre ; dans l'aide à la CA3, ventes sans TVA en ligne 04
+  (export), 06 (livraisons intracommunautaires de biens) ou 05 (autres, dont prestations intracommunautaires).
+
 Pour les écritures libres : `accounting_fr.posting.post_entry(journal_code, day, description, lines, ...)`.
 `posting.with_treasury_counterpart(journal, lines)` complète une saisie dans un journal de banque
 par sa contrepartie sur le compte du journal.

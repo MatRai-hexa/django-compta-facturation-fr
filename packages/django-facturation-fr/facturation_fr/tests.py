@@ -241,3 +241,122 @@ class SellerSourceTest(TestCase):
         from . import conf
         InvoicingSettings.objects.update_or_create(pk=1, defaults={"seller_siret": "73282932000074"})
         self.assertEqual((conf.seller()["siret"], conf.seller()["siren"]), ("73282932000074", "732829320"))
+
+
+# === Factures en devise et en langue étrangère (0.4.0) ===
+
+from . import i18n  # noqa: E402
+
+EXPORT = api.Buyer("Minera Andes SpA", "Av. Apoquindo 3000", "7550000", "Santiago", country="CL",
+                   reference="PO-7788")
+GERMAN = api.Buyer("Bergbau Technik GmbH", "Hauptstraße 5", "44135", "Dortmund", country="DE",
+                   vat_number="DE123456789")
+
+
+def pdf_text(invoice):
+    text = "\n".join(page.extract_text() for page in PdfReader(invoice.pdf).pages)
+    invoice.pdf.seek(0)
+    return text
+
+
+class FormatTest(SimpleTestCase):
+    def test_money_by_language(self):
+        self.assertEqual(i18n.money(D("1234.5"), "EUR", "fr"), "1 234,50 €")
+        self.assertEqual(i18n.money(D("1234.5"), "EUR", "es"), "1.234,50 €")
+        self.assertEqual(i18n.money(D("1234.5"), "USD", "en"), "$1,234.50")
+        self.assertEqual(i18n.money(D("-12"), "GBP", "en"), "-£12.00")
+        self.assertEqual(i18n.money(D("1500000"), "CLP", "en"), "1,500,000.00 CLP")
+        self.assertEqual(i18n.money(D("10"), "USD", "fr"), "10,00 $")
+
+    def test_dates_and_rates(self):
+        self.assertEqual(i18n.day(date(2026, 11, 2), "en"), "2 Nov 2026")
+        self.assertEqual(i18n.day(date(2026, 11, 2), "es"), "02/11/2026")
+        self.assertEqual(i18n.percent(D("0.055"), "en"), "5.5 %")
+        self.assertEqual(i18n.percent(D("0.055"), "fr"), "5,5 %")
+
+
+@override_settings(MEDIA_ROOT=MEDIA, INVOICING={})
+class InternationalTest(TestCase):
+    def setUp(self):
+        configure_seller()
+
+    def test_export_in_dollars_and_english(self):
+        invoice = api.issue_invoice("exp:1", EXPORT, [Item("Hydraulic hose 12 m", 4, D("129.60"), D("0"))],
+                                    prices_include_tax=False, currency="usd", language="en", zero_vat_category="G",
+                                    issue_date=date(2026, 11, 2), due_date=date(2026, 12, 2))
+        self.assertEqual((invoice.currency, invoice.language, invoice.total_ttc), ("USD", "en", D("518.40")))
+        root = xml_of(invoice)
+        text = lambda path: root.findtext(path, namespaces=NS)  # noqa: E731
+        self.assertEqual(text(".//ram:InvoiceCurrencyCode"), "USD")
+        self.assertIsNone(root.find(".//ram:TaxCurrencyCode", NS))  # pas de TVA : rien à convertir
+        tax = ".//ram:ApplicableHeaderTradeSettlement/ram:ApplicableTradeTax/"
+        self.assertEqual(text(tax + "ram:CategoryCode"), "G")
+        self.assertEqual(text(tax + "ram:ExemptionReasonCode"), "VATEX-EU-G")
+        self.assertEqual(text(".//ram:IncludedSupplyChainTradeLineItem//ram:CategoryCode"), "G")
+        content = pdf_text(invoice)
+        for expected in ("Invoice F2026-00001", "Hydraulic hose 12 m", "$518.40", "Due date: 2 Dec 2026",
+                         "export of goods outside the EU", "Your reference: PO-7788"):
+            self.assertIn(expected, content)
+        self.assertNotIn("€", content.replace("10 000 €", ""))  # seul le capital (saisi tel quel) est en euros
+
+    def test_vat_in_foreign_currency_is_also_given_in_euros(self):
+        items = [Item("Maintenance kit", 1, D("1000.00"), D("0.2000"))]
+        with self.assertRaisesMessage(api.InvoicingError, "le cours"):
+            api.issue_invoice("usd:1", COMPANY, items, prices_include_tax=False, currency="USD")
+        invoice = api.issue_invoice("usd:1", COMPANY, items, prices_include_tax=False, currency="USD",
+                                    exchange_rate=D("1.08"))
+        self.assertEqual((invoice.total_vat, invoice.total_vat_eur), (D("200.00"), D("185.19")))
+        root = xml_of(invoice)
+        self.assertEqual(root.findtext(".//ram:TaxCurrencyCode", namespaces=NS), "EUR")
+        totals = {t.get("currencyID"): t.text for t in root.iterfind(".//ram:TaxTotalAmount", NS)}
+        self.assertEqual(totals, {"USD": "200.00", "EUR": "185.19"})
+        self.assertIn("TVA en euros : 185,19 € (cours : 1 EUR = 1,08 USD)", pdf_text(invoice))
+
+    def test_intra_community_supply(self):
+        with self.assertRaisesMessage(api.InvoicingError, "n° de TVA du client"):
+            api.issue_invoice("ic:0", EXPORT, [Item("Pump", 1, D("500"), D("0"))], prices_include_tax=False,
+                              zero_vat_category="K")
+        invoice = api.issue_invoice("ic:1", GERMAN, [Item("Pump", 1, D("500"), D("0"))], prices_include_tax=False,
+                                    zero_vat_category="K", language="en", issue_date=date(2026, 11, 3))
+        root = xml_of(invoice)
+        self.assertEqual(root.findtext(".//ram:ShipToTradeParty//ram:CountryID", namespaces=NS), "DE")
+        self.assertEqual(root.findtext(".//ram:ActualDeliverySupplyChainEvent//udt:DateTimeString",
+                                       namespaces={**NS, "udt": "urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100"}),
+                         "20261103")
+        self.assertEqual(root.findtext(".//ram:ExemptionReasonCode", namespaces=NS), "VATEX-EU-IC")
+
+    def test_spanish_document_and_credit_note_follow_the_invoice(self):
+        invoice = api.issue_invoice("es:1", COMPANY, [Item("Servicio técnico", 10, D("123.45"))],
+                                    prices_include_tax=False, language="es", issue_date=date(2026, 11, 4))
+        content = pdf_text(invoice)
+        self.assertIn("Factura F2026-00001", content)
+        self.assertIn("1.481,40 €", content)  # 1 234,50 + 20 %
+        self.assertIn("Indemnización fija por gastos de cobro", content)
+        credit = api.credit_invoice("es:1:credit", invoice, reason="Error")
+        self.assertEqual((credit.language, credit.currency), ("es", "EUR"))
+        self.assertIn("Factura rectificativa", pdf_text(credit))
+        self.assertTrue(credit.note.startswith("Rectificación de la factura F2026-00001 del 04/11/2026"))
+
+    def test_foreign_currency_credit_note_keeps_the_rate(self):
+        invoice = api.issue_invoice("gbp:1", COMPANY, [Item("Spare parts", 2, D("50"), D("0.2000"))],
+                                    prices_include_tax=False, currency="GBP", exchange_rate=D("0.85"), language="en")
+        credit = api.credit_invoice("gbp:1:credit", invoice)
+        self.assertEqual((credit.currency, credit.tax_exchange_rate, credit.total_vat_eur),
+                         ("GBP", D("0.85000000"), invoice.total_vat_eur))
+        self.assertIn("Credit note", pdf_text(credit))
+
+    def test_invalid_values_are_refused(self):
+        for kwargs, message in [({"language": "de"}, "Langue"), ({"currency": "EURO"}, "Devise"),
+                                ({"zero_vat_category": "Z"}, "Catégorie")]:
+            with self.assertRaisesMessage(api.InvoicingError, message):
+                api.issue_invoice("bad", COMPANY, [Item("A", 1, D("10"), D("0"))], **kwargs)
+        self.assertFalse(Invoice.objects.exists())
+
+    def test_french_invoice_is_unchanged(self):
+        invoice = api.issue_invoice("fr:1", COMPANY, [Item("Atelier", 1, D("60"))])
+        root = xml_of(invoice)
+        self.assertIsNone(root.find(".//ram:TaxCurrencyCode", NS))
+        self.assertEqual(root.findtext(".//ram:InvoiceCurrencyCode", namespaces=NS), "EUR")
+        content = pdf_text(invoice)
+        self.assertIn("Facture F2026-00001", content)
+        self.assertIn("Indemnité forfaitaire pour frais de recouvrement : 40 €.", content)

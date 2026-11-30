@@ -13,11 +13,11 @@
     <thead><tr><th>Numéro</th><th>Date</th><th>Client</th><th>Référence</th><th class="text-end">Total TTC</th><th>Statut</th><th></th></tr></thead>
     <tbody>{% for i in page %}
       <tr>
-        <td><a href="{% url 'invoicing:detail' i.pk %}">{{ i.number }}</a>{% if i.is_credit_note %} <span class="badge bg-secondary">avoir</span>{% endif %}</td>
+        <td><a href="{% url 'invoicing:detail' i.pk %}">{{ i.number }}</a>{% if i.is_credit_note %} <span class="badge bg-secondary">avoir</span>{% elif i.is_deposit %} <span class="badge bg-info">acompte</span>{% endif %}</td>
         <td>{{ i.issue_date|date:"d/m/Y" }}</td>
         <td>{{ i.buyer_name }}{% if i.is_business %} <span class="small text-muted">pro</span>{% endif %}</td>
         <td class="small">{{ i.buyer_reference }}</td>
-        <td class="text-end">{% if i.is_credit_note %}-{% endif %}{{ i.total_ttc|floatformat:"2g" }} €</td>
+        <td class="text-end">{% if i.is_credit_note %}-{% endif %}{{ i.total_ttc|floatformat:"2g" }} {{ i.currency }}</td>
         <td class="small">{% if i.paid_at %}Acquittée{% elif i.is_credit_note %}—{% else %}À régler{% endif %}</td>
         <td class="text-end"><a href="{% url 'invoicing:pdf' i.pk %}" target="_blank" rel="noopener">PDF</a></td>
       </tr>

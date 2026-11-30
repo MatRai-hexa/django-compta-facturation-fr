@@ -101,6 +101,17 @@ class Invoice(models.Model):
     sale_date = models.DateField("Date de la vente ou de la livraison", null=True, blank=True)
     due_date = models.DateField("Échéance", null=True, blank=True)
     currency = models.CharField("Devise", max_length=3, default="EUR")
+    language = models.CharField("Langue du document", max_length=2, default="fr",
+                                choices=[("fr", "Français"), ("en", "English"), ("es", "Español")])
+    tax_exchange_rate = models.DecimalField(
+        "Cours pour la TVA (1 EUR =)", max_digits=18, decimal_places=8, null=True, blank=True,
+        help_text="Facture en devise avec TVA : la TVA est aussi indiquée en euros, à ce cours.")
+    total_vat_eur = models.DecimalField("Total TVA en euros", max_digits=12, decimal_places=2, null=True, blank=True)
+    zero_vat_category = models.CharField(
+        "Catégorie des lignes sans TVA", max_length=2, blank=True,
+        help_text="Code UNTDID 5305 : G export, K livraison intracommunautaire, AE autoliquidation, O hors champ ; "
+                  "vide : exonération (E) avec le motif des paramètres.")
+    vat_exemption = models.CharField("Motif d'exonération (cette facture)", max_length=250, blank=True)
 
     seller = models.JSONField("Vendeur (à la date d'émission)", default=dict)
     buyer_name = models.CharField("Client", max_length=160)
@@ -130,6 +141,17 @@ class Invoice(models.Model):
     credited_invoice = models.ForeignKey("self", verbose_name="Facture annulée", null=True, blank=True,
                                          on_delete=models.PROTECT, related_name="credit_notes")
     note = models.TextField("Mention", blank=True)
+    is_deposit = models.BooleanField(
+        "Facture d'acompte", default=False,
+        help_text="Facture d'un acompte reçu ou demandé avant la livraison (type 386 du Factur-X), déduite ensuite "
+                  "de la facture finale.")
+    deducted_deposits = models.ManyToManyField(
+        "self", symmetrical=False, blank=True, related_name="deducted_by", verbose_name="Acomptes déduits",
+        help_text="Factures d'acompte déduites sur cette facture (lignes de déduction et références).")
+    comments = models.JSONField(
+        "Lignes de commentaire", default=list, blank=True,
+        help_text="Textes sans montant (titres de chapitre, commentaires), dans l'ordre du document : "
+                  "[{position, text, title}], position = nombre de lignes facturées qui les précèdent.")
     document_type = models.CharField("Type de pièce source", max_length=40, blank=True)
     document_id = models.CharField("Identifiant de la pièce source", max_length=64, blank=True)
 
@@ -148,11 +170,28 @@ class Invoice(models.Model):
         indexes = [models.Index(fields=["document_type", "document_id"])]
 
     def __str__(self):
-        return f"{self.get_kind_display()} {self.number}"
+        return f"{self.kind_label} {self.number}"
 
     @property
     def is_credit_note(self):
         return self.kind == self.Kind.CREDIT_NOTE
+
+    @property
+    def kind_label(self) -> str:
+        """« Facture », « Facture d'acompte » ou « Avoir »."""
+        return "Facture d'acompte" if self.is_deposit and not self.is_credit_note else self.get_kind_display()
+
+    def lines_and_comments(self):
+        """Lignes facturées et lignes de commentaire, dans l'ordre du document : [("line", ligne) | ("comment", {...})]."""
+        comments = sorted(self.comments or [], key=lambda c: int(c.get("position", 0)))
+        result, index = [], 0
+        for line in self.lines.all():
+            while index < len(comments) and int(comments[index].get("position", 0)) < line.position:
+                result.append(("comment", comments[index]))
+                index += 1
+            result.append(("line", line))
+        result += [("comment", c) for c in comments[index:]]
+        return result
 
     @property
     def is_business(self):

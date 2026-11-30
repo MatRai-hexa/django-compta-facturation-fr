@@ -2,7 +2,7 @@
 {% block page_title %}{{ invoice }}{% endblock %}
 {% block invoicing_content %}
 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-  <div><h1 class="h3 mb-1">{{ invoice.get_kind_display }} {{ invoice.number }}</h1>
+  <div><h1 class="h3 mb-1">{{ invoice.kind_label }} {{ invoice.number }}</h1>
     <div class="small text-muted">Émise le {{ invoice.issue_date|date:"d/m/Y" }}{% if document_url %} · <a href="{{ document_url }}">pièce d'origine</a>{% endif %}</div></div>
   <div class="d-flex gap-2">
     <a class="btn btn-sm btn-primary" href="{% url 'invoicing:pdf' invoice.pk %}" target="_blank" rel="noopener">Voir le PDF</a>
@@ -22,7 +22,7 @@
         <tfoot>
           <tr><td colspan="4" class="text-end">Total HT</td><td class="text-end">{{ invoice.total_ht|floatformat:"2g" }}</td></tr>
           <tr><td colspan="4" class="text-end">TVA</td><td class="text-end">{{ invoice.total_vat|floatformat:"2g" }}</td></tr>
-          <tr class="fw-bold"><td colspan="4" class="text-end">Total TTC</td><td class="text-end">{{ invoice.total_ttc|floatformat:"2g" }} €</td></tr>
+          <tr class="fw-bold"><td colspan="4" class="text-end">Total TTC</td><td class="text-end">{{ invoice.total_ttc|floatformat:"2g" }} {{ invoice.currency }}</td></tr>
         </tfoot>
       </table>
     </div>

@@ -48,6 +48,35 @@ api.credit_invoice("order:42:credit", invoice, reason="Retour du colis")
 api.invoices_for("order", 42)
 ```
 
+### Devise, langue et exonérations (0.4.0)
+
+```python
+api.issue_invoice("order:43", api.Buyer("Minera Andes SpA", "Av. Apoquindo 3000", "7550000", "Santiago", country="CL"),
+                  [api.Item("Hydraulic hose", 4, Decimal("129.60"), Decimal("0"))], prices_include_tax=False,
+                  currency="USD", language="en", zero_vat_category="G")      # export hors UE, PDF en anglais
+api.issue_invoice("order:44", buyer_fr, items, currency="USD", exchange_rate=Decimal("1.08"))  # TVA aussi en euros
+```
+
+`language` : `fr`, `en` ou `es`. `zero_vat_category` : `G` export, `K` livraison intracommunautaire, `AE`
+autoliquidation, `O` hors champ (motif par défaut dans la langue du document, ou `vat_exemption`).
+
+### Lignes de commentaire et acomptes (0.4.0)
+
+```python
+items = [api.Comment("Lot 1 - Châssis", title=True),            # titre de chapitre, sans montant
+         api.Item("Tube 40x40", 2, Decimal("50.00")),
+         api.Comment("Coupe à la demande")]                     # texte libre, hors des totaux
+deposit = api.issue_invoice("order:45:deposit", buyer, [api.Item("Acompte 30 %", 1, Decimal("360.00"))],
+                            deposit=True)                       # facture d'acompte (type 386)
+final = api.issue_invoice("order:45", buyer, items, prices_include_tax=False, deposits=[deposit])
+api.deposit_available(deposit)                                  # False : déduit de `final`
+```
+
+Les commentaires sont imprimés à leur place ; dans le XML (EN 16931, qui ne connaît pas de ligne sans
+montant), ils deviennent la note de la ligne facturée qui les suit (BT-127), ou une note d'en-tête (BT-22) après
+la dernière ligne. La déduction d'un acompte ajoute une ligne négative par ligne de l'acompte (même taux de
+TVA) et la référence de la facture d'acompte (BT-25).
+
 Une identité de vendeur incomplète (raison sociale, adresse, SIREN, n° de TVA si la facture
 comporte de la TVA) lève `api.InvoicingError` : rien n'est émis.
 

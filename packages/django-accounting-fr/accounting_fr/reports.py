@@ -225,10 +225,31 @@ def vat_summary(start, end, validated_only=False) -> dict:
 
 # Lignes du formulaire 3310-CA3 (TVA brute : ligne du taux ; 2,1 % en métropole via l'annexe 3310 A, ligne 14)
 CA3_RATE_LINES = {Decimal("0.2000"): ("08", "Taux normal 20 %"), Decimal("0.1000"): ("9B", "Taux réduit 10 %"),
-                  Decimal("0.0550"): ("09", "Taux réduit 5,5 %"), Decimal("0.0210"): ("14", "Taux particulier 2,1 % (annexe 3310 A)")}
+                  Decimal("0.0550"): ("09", "Taux réduit 5,5 %"),
+                  Decimal("0.0850"): ("10", "Taux normal 8,5 % (DOM)"), Decimal("0.0210"): ("14", "Taux particulier 2,1 % (annexe 3310 A)")}
 CA3_REVERSE_LINES = {"eu_goods": ("03", "Acquisitions intracommunautaires"),
                      "eu_services": ("2A", "Achats de prestations de services intracommunautaires (art. 283-2 du CGI)"),
                      "foreign": ("3B", "Achats auprès d'un assujetti non établi en France (art. 283-1 du CGI)")}
+
+
+def _zero_rated_by_territory(lines) -> tuple:
+    """
+    Bases HT des ventes sans TVA à l'export et des livraisons intracommunautaires de biens, d'après l'étiquette
+    territoire de l'écriture ; les prestations de services (libellé des lignes de produit) restent en ligne 05.
+    Mêmes lignes que celles du récapitulatif de TVA (produits à taux zéro des écritures sans base de TVA).
+    """
+    based = set(lines.filter(account__code__startswith="445", vat_base__isnull=False)
+                .values_list("transaction_id", flat=True))
+    zero = lines.filter(account__code__startswith="7", vat_rate=0).exclude(transaction_id__in=based)
+
+    def base(qs):
+        totals = qs.aggregate(d=Sum("debit"), c=Sum("credit"))
+        return _d(totals["c"]) - _d(totals["d"])
+
+    export = base(zero.filter(transaction__tags__contains="territoire:export"))
+    intracom = base(zero.filter(transaction__tags__contains="territoire:eu")
+                    .exclude(label__startswith="Prestations de services"))
+    return export, intracom
 
 
 def ca3(start, end, validated_only=False) -> dict:
@@ -236,7 +257,12 @@ def ca3(start, end, validated_only=False) -> dict:
     Aide à la déclaration 3310-CA3 de la période, ligne par ligne, depuis la comptabilité : opérations
     imposables et non imposables (bases HT), TVA brute par taux (ventes et autoliquidation), TVA
     déductible (immobilisations, autres biens et services, crédit reporté), solde. À contrôler avant
-    télédéclaration ; les opérations non imposables restent à ventiler entre les lignes 04 à 06.
+    télédéclaration.
+
+    Opérations non imposables (ventes sans TVA), d'après le territoire noté sur l'écriture de vente
+    (`post_sale(territory=…)`) : ligne 04 exportations hors UE (case E1 du formulaire en vigueur), ligne 06
+    livraisons intracommunautaires de biens à un assujetti (F2), ligne 05 autres opérations non imposables (E2),
+    dont les prestations de services intracommunautaires (art. 259-1 du CGI) et les ventes sans territoire.
     """
     summary = vat_summary(start, end, validated_only)
     lines = _lines(start, end, validated_only).exclude(transaction__type="vat")
@@ -250,9 +276,16 @@ def ca3(start, end, validated_only=False) -> dict:
 
     put(operations, "01", "Ventes, prestations de services (opérations imposables)",
         sum((r["base"] for r in summary["rows"] if r["rate"]), ZERO))
-    for r in summary["rows"]:
-        if r["rate"] is not None and not r["rate"]:
-            put(operations, "05", "Opérations non imposables (à ventiler entre les lignes 04 à 06)", r["base"])
+    zero_base = sum((r["base"] for r in summary["rows"] if r["rate"] is not None and not r["rate"]), ZERO)
+    if zero_base:
+        export, intracom = _zero_rated_by_territory(lines)
+        if export:
+            put(operations, "04", "Exportations hors UE (E1)", export)
+        if zero_base - export - intracom:
+            put(operations, "05", "Autres opérations non imposables, dont prestations de services "
+                                  "intracommunautaires (E2)", zero_base - export - intracom)
+        if intracom:
+            put(operations, "06", "Livraisons intracommunautaires à destination d'un assujetti (F2)", intracom)
     reverse_rows = (lines.filter(account__code__startswith="4452")
                     .values("transaction__tags", "vat_rate")
                     .annotate(total_debit=Sum("debit"), total_credit=Sum("credit"),

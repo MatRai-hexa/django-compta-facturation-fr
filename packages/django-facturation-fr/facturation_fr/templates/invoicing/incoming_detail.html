@@ -17,8 +17,8 @@
           {% for r in incoming.vat_rows %}<tr class="small text-muted"><td colspan="2" class="text-end">TVA {{ r.percent }} % sur {{ r.base|floatformat:"2g" }}</td><td class="text-end">{{ r.vat|floatformat:"2g" }}</td></tr>{% endfor %}
           <tr><td colspan="2" class="text-end">Total HT</td><td class="text-end">{{ incoming.total_ht|floatformat:"2g" }}</td></tr>
           <tr><td colspan="2" class="text-end">TVA</td><td class="text-end">{{ incoming.total_vat|floatformat:"2g" }}</td></tr>
-          <tr class="fw-bold"><td colspan="2" class="text-end">Total TTC</td><td class="text-end">{{ incoming.total_ttc|floatformat:"2g" }} €</td></tr>
-          <tr><td colspan="2" class="text-end">Reste à payer</td><td class="text-end">{{ incoming.amount_due|floatformat:"2g" }} €</td></tr>
+          <tr class="fw-bold"><td colspan="2" class="text-end">Total TTC</td><td class="text-end">{{ incoming.total_ttc|floatformat:"2g" }} {{ incoming.currency }}</td></tr>
+          <tr><td colspan="2" class="text-end">Reste à payer</td><td class="text-end">{{ incoming.amount_due|floatformat:"2g" }} {{ incoming.currency }}</td></tr>
         </tfoot>
       </table>
     </div>

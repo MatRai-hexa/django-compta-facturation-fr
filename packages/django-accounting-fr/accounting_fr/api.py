@@ -31,10 +31,14 @@ from decimal import Decimal
 from .models import ZERO, Account, AccountingSettings, LedgerEntry, Transaction, VATRate
 from .posting import AccountingError, Line, percent, post_entry, q
 
-__all__ = ["AccountingError", "Party", "PurchaseLine", "SaleLine", "entries_for", "is_posted", "post_credit_note",
-           "post_fee", "post_payment", "post_purchase", "post_refund", "post_sale", "post_transfer"]
+__all__ = ["AccountingError", "Party", "PurchaseLine", "SaleLine", "TERRITORIES", "entries_for", "is_posted",
+           "post_credit_note", "post_deposit", "post_fee", "post_payment", "post_purchase", "post_refund", "post_sale",
+           "post_transfer"]
 
 KIND_LABELS = {"goods": "Ventes de marchandises", "shipping": "Frais de port", "services": "Prestations de services"}
+# Territoire d'une vente (régime de TVA du client) : compte de produit et ligne de l'aide à la CA3 des ventes
+# sans TVA (04 export, 06 livraisons intracommunautaires, 05 autres opérations non imposables)
+TERRITORIES = {"france": "France", "eu": "Union européenne", "export": "Export hors UE"}
 
 
 @dataclass
@@ -88,7 +92,7 @@ def _sale_account(code: str, default):
 def _vat_account(rate):
     vat = VATRate.objects.filter(rate=rate).select_related("collected_account").first()
     if vat is None or vat.collected_account is None:
-        raise AccountingError(f"Taux de TVA {percent(rate)} % non paramétré (Comptabilité › Taux de TVA).")
+        raise AccountingError(f"Taux de TVA {percent(rate)} % non paramétré : ajoutez-le avec son compte de TVA collectée (administration › Taux de TVA ; dans Tessel : Paramètres › Autres réglages › Taux de TVA).")
     return vat.collected_account
 
 
@@ -101,8 +105,19 @@ def _split(total: Decimal, weights: dict) -> dict:
     return shares
 
 
+def _territory(territory: str) -> str:
+    territory = (territory or "").strip().lower()
+    if territory and territory not in TERRITORIES:
+        raise AccountingError(f"Territoire de vente inconnu : {territory} (france, eu ou export).")
+    return territory
+
+
+def _territory_tag(territory: str) -> str:
+    return f"territoire:{territory}" if territory else ""
+
+
 def _sale_lines(conf, customer: Party, lines: list[SaleLine], prices_include_tax: bool, label: str,
-                currency=None) -> list[Line]:
+                currency=None, territory: str = "") -> list[Line]:
     """
     Écriture de vente : débit client TTC ; crédit produits HT par nature et TVA collectée par taux.
 
@@ -113,9 +128,12 @@ def _sale_lines(conf, customer: Party, lines: list[SaleLine], prices_include_tax
     attente (4458) jusqu'au paiement (voir `_release_pending_vat`).
 
     Une ligne qui porte son `account_code` est créditée sur ce compte (une ligne d'écriture par nature, section
-    et compte) ; la TVA reste calculée sur la base de chaque taux, tous comptes confondus.
+    et compte) ; la TVA reste calculée sur la base de chaque taux, tous comptes confondus. Sans compte propre,
+    les ventes et prestations d'un client de l'UE ou export (`territory`) vont au compte de ce territoire
+    (paramètres), sinon au compte de vente. Un montant négatif (déduction d'un acompte, compte 419100) passe au débit.
     """
-    accounts = {"goods": conf.sales_account, "shipping": conf.shipping_account, "services": conf.sales_account}
+    sales = {"eu": conf.eu_sales_account, "export": conf.export_sales_account}.get(territory) or conf.sales_account
+    accounts = {"goods": sales, "shipping": conf.shipping_account, "services": sales}
     by_rate = defaultdict(lambda: defaultdict(lambda: ZERO))
     for line in lines:
         if line.kind not in accounts:
@@ -138,9 +156,13 @@ def _sale_lines(conf, customer: Party, lines: list[SaleLine], prices_include_tax
         ordre = ("goods", "services", "shipping")
         for (kind, section, code), amount in sorted(bases.items(), key=lambda item: (ordre.index(item[0][0]), item[0][1:])):
             if amount:
-                result.append(Line(_sale_account(code, accounts[kind]), credit=amount,
-                                   label=f"{KIND_LABELS[kind]} {percent(rate)} %", vat_rate=rate,
-                                   analytic=_section(section)))
+                account = _sale_account(code, accounts[kind])
+                side = {"credit": amount} if amount > 0 else {"debit": -amount}
+                text = f"{KIND_LABELS[kind]} {percent(rate)} %"
+                if amount < 0 and conf.deposit_account_id and account.pk == conf.deposit_account_id:
+                    text = f"Acompte déduit : {text}"
+                result.append(Line(account, **side, label=text, vat_rate=rate,
+                                   analytic=_section(section) if account.code.startswith(("6", "7")) else None))
         if vat:
             base_services = sum((v for (k, _, _), v in bases.items() if k == "services"), ZERO) if not conf.vat_on_debits else ZERO
             vat_services = _split(vat, {"services": base_services, "other": base - base_services})["services"] \
@@ -212,15 +234,98 @@ def _doc(document):
 
 
 def post_sale(key: str, date: date_type, reference: str, label: str, customer: Party, lines: list[SaleLine],
-              prices_include_tax: bool = True, document=None, user=None, validate=None, currency=None) -> Transaction:
+              prices_include_tax: bool = True, document=None, user=None, validate=None, currency=None,
+              territory: str = "") -> Transaction:
     """
     Vente (journal VT), montants en euros. Idempotent par `key`. `currency=("USD", montant TTC en
     devise)` : facture en devise, montant d'origine porté sur la ligne du client.
+
+    `territory` (france, eu, export) : territoire du client d'après son régime de TVA. Il choisit le compte de
+    produit des lignes sans compte propre (paramètres « Ventes dans l'UE », « Ventes à l'export ») et range les
+    ventes sans TVA dans l'aide à la CA3 : ligne 04 (export), 06 (livraisons intracommunautaires), 05 (le reste,
+    dont les prestations de services intracommunautaires). Il est noté sur l'écriture (étiquette territoire:…).
+
+    Déduction d'un acompte facturé : ligne au montant négatif sur le compte 419100 (`account_code`), au taux de
+    l'acompte ; la TVA du taux est calculée sur la base nette, la TVA de l'acompte ayant été collectée avec lui.
     """
     conf = AccountingSettings.get()
-    return post_entry("VT", date, label, _sale_lines(conf, customer, lines, prices_include_tax, label, currency),
+    territory = _territory(territory)
+    return post_entry("VT", date, label, _sale_lines(conf, customer, lines, prices_include_tax, label, currency,
+                                                     territory),
                       entry_type="sale", reference=reference, source_key=key, user=user,
-                      validate=conf.auto_validate if validate is None else validate, **_doc(document))
+                      validate=conf.auto_validate if validate is None else validate, tags=_territory_tag(territory),
+                      **_doc(document))
+
+
+def deposit_account(conf=None):
+    """Compte des acomptes reçus des clients (paramètres, sinon 419100)."""
+    conf = conf or AccountingSettings.get()
+    return conf.deposit_account or _chart_account("419100", "Clients - avances et acomptes reçus", "liability")
+
+
+def post_deposit(key: str, date: date_type, reference: str, label: str, customer: Party, lines: list[SaleLine],
+                 prices_include_tax: bool = True, received: bool = False, document=None, user=None, validate=None,
+                 currency=None, territory: str = "") -> Transaction:
+    """
+    Facture d'acompte (journal VT) : débit client (411) TTC, crédit acomptes reçus (419100) HT par taux, TVA.
+
+    Exigibilité de la TVA d'un acompte (CGI, art. 269-2) : depuis le 1er janvier 2023 (loi de finances pour 2022,
+    art. 30, BOI-TVA-BASE-20-10), l'acompte encaissé avant une livraison de biens rend la TVA exigible à son
+    encaissement, à concurrence du montant encaissé ; pour une prestation de services, elle l'est aussi à
+    l'encaissement, sauf option pour les débits (exigible dès la facture d'acompte). La facture d'acompte seule
+    ne rend donc pas la TVA exigible, sauf services sur les débits :
+
+    - `received=True` (acompte déjà encaissé) : TVA collectée (4457) ;
+    - sinon : TVA en attente (4458), sauf prestations avec l'option pour les débits ; elle passe en TVA collectée
+      à l'encaissement, par `post_payment` avec le même `document`.
+
+    À la facture finale, l'acompte se déduit par une ligne négative sur ce compte (voir `post_sale`). Ventes sans
+    TVA (export, intracommunautaire) : pas de TVA ; la base est déclarée à la facture finale (livraison).
+    """
+    conf = AccountingSettings.get()
+    territory = _territory(territory)
+    account = deposit_account(conf)
+    pending = _pending_vat_account(conf)
+    by_rate = defaultdict(lambda: defaultdict(lambda: ZERO))
+    for line in lines:
+        if line.kind not in KIND_LABELS:
+            raise AccountingError(f"Nature de ligne inconnue : {line.kind}")
+        kind = "services" if line.kind == "services" else "goods"
+        by_rate[Decimal(line.vat_rate).quantize(Decimal("0.0001"))][kind] += Decimal(line.amount)
+    result, total = [], ZERO
+    for rate, kinds in sorted(by_rate.items(), reverse=True):
+        if prices_include_tax:
+            ttc = q(sum(kinds.values(), ZERO))
+            base = q(ttc / (1 + rate))
+            vat = ttc - base
+            bases = _split(base, kinds)
+        else:
+            bases = {kind: q(amount) for kind, amount in kinds.items()}
+            base = sum(bases.values(), ZERO)
+            vat = q(base * rate)
+            ttc = base + vat
+        if base <= 0:
+            raise AccountingError("Le montant d'un acompte est positif.")
+        total += ttc
+        for kind in ("goods", "services"):
+            if bases.get(kind):
+                result.append(Line(account, credit=bases[kind], vat_rate=rate,
+                                   label=f"Acompte {KIND_LABELS[kind].lower()} {percent(rate)} %"))
+        if vat:
+            now_base = sum((v for k, v in bases.items() if received or (k == "services" and conf.vat_on_debits)), ZERO)
+            vat_now = vat if now_base == base else (
+                _split(vat, {"now": now_base, "later": base - now_base})["now"] if now_base else ZERO)
+            if vat_now:
+                result.append(Line(_vat_account(rate), credit=vat_now, vat_rate=rate, vat_base=now_base,
+                                   label=f"TVA collectée sur acompte {percent(rate)} %"))
+            if vat - vat_now:
+                result.append(Line(pending, credit=vat - vat_now, vat_rate=rate, vat_base=base - now_base,
+                                   label=f"TVA sur acompte en attente d'encaissement {percent(rate)} %"))
+    result.insert(0, Line(conf.customer_account, debit=total, label=label, **customer.as_line_kwargs(),
+                          **_currency(currency)))
+    tags = " ".join(filter(None, ["acompte", _territory_tag(territory)]))
+    return post_entry("VT", date, label, result, entry_type="sale", reference=reference, source_key=key, user=user,
+                      validate=conf.auto_validate if validate is None else validate, tags=tags, **_doc(document))
 
 
 def post_payment(key: str, date: date_type, reference: str, label: str, amount: Decimal, method: str,

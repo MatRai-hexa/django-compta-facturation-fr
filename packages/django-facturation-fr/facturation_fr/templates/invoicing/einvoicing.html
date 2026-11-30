@@ -24,7 +24,7 @@
       <tr>
         <td><a href="{% url 'invoicing:detail' t.invoice.pk %}">{{ t.invoice.number }}</a></td>
         <td>{{ t.invoice.buyer_name }} <span class="small text-muted">{{ t.invoice.buyer_siren }}</span></td>
-        <td class="text-end">{{ t.invoice.total_ttc|floatformat:"2g" }} €</td>
+        <td class="text-end">{{ t.invoice.total_ttc|floatformat:"2g" }} {{ t.invoice.currency }}</td>
         <td>{% if t.status == 213 or t.status == 210 %}<span class="text-danger">{{ t.status_label }}</span>{% else %}{{ t.status_label }}{% endif %}{% if t.error %}<div class="small text-danger">{{ t.error }}</div>{% endif %}</td>
         <td class="small">{% if t.payment_reported %}Transmis{% elif t.invoice.paid_at %}À transmettre{% else %}—{% endif %}</td>
         <td class="text-end">

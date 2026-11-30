@@ -6,7 +6,7 @@ exigences du PDF/A. Le XML est validé par le schéma XSD Factur-X avant d'être
 """
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import io
 import os
 
@@ -23,13 +23,12 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from . import conf
-from .cii import build_cii, legal_notes
+from . import conf, i18n
+from .cii import build_cii, exemption_reason, legal_notes
 from .models import InvoicingSettings
 
 FONT, BOLD = "Vera", "VeraBd"
 _fonts_ready = False
-OPERATION_LABELS = {"goods": "Livraisons de biens", "services": "Prestations de services", "both": "Livraisons de biens et prestations de services"}
 
 
 def _register_fonts():
@@ -41,26 +40,33 @@ def _register_fonts():
         _fonts_ready = True
 
 
-def _euros(value) -> str:
-    text = f"{Decimal(value):,.2f}".replace(",", " ").replace(".", ",")
-    return f"{text} €"
+class _Format:
+    """Montants, taux, dates et libellés dans la langue et la devise de la facture."""
 
+    def __init__(self, invoice):
+        self.lang = i18n.lang_of(getattr(invoice, "language", "fr"))
+        self.currency = invoice.currency or "EUR"
 
-def _rate(value) -> str:
-    return f"{(Decimal(value) * 100).normalize():f}".replace(".", ",") + " %"
+    def money(self, value, currency=None):
+        return i18n.money(value, currency or self.currency, self.lang)
 
+    def rate(self, value):
+        return i18n.percent(value, self.lang)
 
-def _unit_price(line) -> str:
-    """Prix unitaire HT : au centime s'il redonne le montant de la ligne, sinon avec les décimales utiles."""
-    cents = line.net_price.quantize(Decimal("0.01"))
-    if (cents * line.quantity).quantize(Decimal("0.01")) == line.net_amount:
-        return _euros(cents)
-    precise = line.net_price.quantize(Decimal("0.0001")).normalize()
-    return f"{precise:f}".replace(".", ",") + " €"
+    def day(self, value):
+        return i18n.day(value, self.lang)
 
+    def __call__(self, key, **values):
+        return i18n.label(key, self.lang, **values)
 
-def _quantity(value) -> str:
-    return f"{Decimal(value).normalize():f}".replace(".", ",")
+    def unit_price(self, line):
+        """Prix unitaire HT imprimé : arrondi au centime (le montant de la ligne reste celui calculé)."""
+        return self.money(line.net_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+    def quantity(self, value):
+        """Quantité : deux décimales au plus, sans zéros inutiles (4 · 2,5 · 1,13)."""
+        text = f"{Decimal(value).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP).normalize():f}"
+        return text if self.lang == "en" else text.replace(".", ",")
 
 
 def _styles(color):
@@ -85,9 +91,10 @@ def render_pdf(invoice, settings: InvoicingSettings) -> bytes:
     branding = conf.branding()
     color = branding.get("color") or "#1f2937"
     s = _styles(color)
+    f = _Format(invoice)
     seller = invoice.seller
     buffer = io.BytesIO()
-    title = f"{'Avoir' if invoice.is_credit_note else 'Facture'} {invoice.number}"
+    title = f"{f(_title_key(invoice))} {invoice.number}"
     doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm,
                             bottomMargin=18 * mm, title=title, author=seller.get("name", ""), subject=title,
                             creator="django-facturation-fr", initialFontName=FONT, initialFontSize=9)
@@ -100,13 +107,14 @@ def render_pdf(invoice, settings: InvoicingSettings) -> bytes:
     head = [Image(logo, width=40 * mm, height=16 * mm, kind="proportional")] if logo and os.path.exists(logo) else []
     head.append(_p(seller.get("name", ""), s["bold"]))
     head.append(_p("\n".join(filter(None, seller_lines)), s["small"]))
-    dates = [f"Date : {invoice.issue_date:%d/%m/%Y}"]
+    sep = ": " if f.lang == "en" else " : "
+    dates = [f"{f('date')}{sep}{f.day(invoice.issue_date)}"]
     if invoice.sale_date and invoice.sale_date != invoice.issue_date:
-        dates.append(f"Date de la vente : {invoice.sale_date:%d/%m/%Y}")
+        dates.append(f"{f('sale_date')}{sep}{f.day(invoice.sale_date)}")
     if invoice.due_date and not invoice.paid_at:
-        dates.append(f"Échéance : {invoice.due_date:%d/%m/%Y}")
+        dates.append(f"{f('due_date')}{sep}{f.day(invoice.due_date)}")
     if invoice.buyer_reference:
-        dates.append(f"Référence : {invoice.buyer_reference}")
+        dates.append(f"{f('reference')}{sep}{invoice.buyer_reference}")
     header = Table([[head, [_p(title, s["title"]), _p("\n".join(dates), s["base"])]]], colWidths=[95 * mm, 79 * mm])
     header.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), FONT), ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
     story += [header, Spacer(1, 8 * mm)]
@@ -118,40 +126,49 @@ def render_pdf(invoice, settings: InvoicingSettings) -> bytes:
     if invoice.buyer_siren:
         buyer.append(f"SIREN : {invoice.buyer_siren}")
     if invoice.buyer_vat_number:
-        buyer.append(f"N° TVA : {invoice.buyer_vat_number}")
-    blocks = [[_p("Facturé à", s["small"]), _p("Livré à" if invoice.delivery_address else "", s["small"])],
+        buyer.append(f"{f('vat_number')}{sep}{invoice.buyer_vat_number}")
+    blocks = [[_p(f("billed_to"), s["small"]), _p(f("delivered_to") if invoice.delivery_address else "", s["small"])],
               [_p("\n".join(filter(None, buyer)), s["base"]), _p(invoice.delivery_address, s["base"])]]
     client = Table(blocks, colWidths=[87 * mm, 87 * mm])
     client.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), FONT), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
     story += [client, Spacer(1, 7 * mm)]
 
     # Lignes
-    rows = [[_p(h, s["bold"]) for h in ("Désignation", "Qté", "PU HT", "TVA", "Montant HT")]]
-    for line in invoice.lines.all():
-        rows.append([_p(line.description, s["base"]), _p(_quantity(line.quantity), s["right"]),
-                     _p(_unit_price(line), s["right"]), _p(_rate(line.vat_rate), s["right"]),
-                     _p(_euros(line.net_amount), s["right"])])
+    rows = [[_p(f(h), s["bold"]) for h in ("description", "qty", "unit_price", "vat", "amount")]]
+    spans = []  # lignes de commentaire : une cellule sur toute la largeur, sans montant
+    for kind, line in invoice.lines_and_comments():
+        if kind == "comment":
+            spans.append(("SPAN", (0, len(rows)), (-1, len(rows))))
+            rows.append([_p(line["text"], s["bold"] if line.get("title") else s["base"]), "", "", "", ""])
+            continue
+        rows.append([_p(line.description, s["base"]), _p(f.quantity(line.quantity), s["right"]),
+                     _p(f.unit_price(line), s["right"]), _p(f.rate(line.vat_rate), s["right"]),
+                     _p(f.money(line.net_amount), s["right"])])
     for allowance in invoice.allowances:
-        rows.append([_p(allowance["label"], s["base"]), "", "", _p(_rate(allowance["vat_rate"]), s["right"]),
-                     _p("-" + _euros(allowance["amount"]), s["right"])])
+        rows.append([_p(allowance["label"], s["base"]), "", "", _p(f.rate(allowance["vat_rate"]), s["right"]),
+                     _p(f.money(-Decimal(allowance["amount"])), s["right"])])
     table = Table(rows, colWidths=[86 * mm, 16 * mm, 26 * mm, 18 * mm, 28 * mm], repeatRows=1)
     table.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), FONT), 
+        # trait entre les colonnes, une ligne sur deux en gris clair
+        ("LINEBEFORE", (1, 0), (-1, -1), 0.6, colors.HexColor("#9ca3af")),  # traits verticaux lisibles à l'impression
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f3f4f6")]),
         ("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.HexColor(color)),
         ("LINEBELOW", (0, 1), (-1, -1), 0.25, colors.HexColor("#d1d5db")),
         ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 2), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+        *spans,
     ]))
     story += [table, Spacer(1, 5 * mm)]
 
     # TVA par taux et totaux
-    vat_rows = [[_p(h, s["bold"]) for h in ("Taux", "Base HT", "TVA")]]
-    vat_rows += [[_p(_rate(r["rate"]), s["base"]), _p(_euros(r["base"]), s["right"]), _p(_euros(r["vat"]), s["right"])]
+    vat_rows = [[_p(f(h), s["bold"]) for h in ("rate", "base", "vat")]]
+    vat_rows += [[_p(f.rate(r["rate"]), s["base"]), _p(f.money(r["base"]), s["right"]), _p(f.money(r["vat"]), s["right"])]
                  for r in invoice.vat_breakdown]
-    totals = [[_p("Total HT", s["base"]), _p(_euros(invoice.total_ht), s["right"])],
-              [_p("Total TVA", s["base"]), _p(_euros(invoice.total_vat), s["right"])],
-              [_p("Total TTC", s["bold"]), _p(_euros(invoice.total_ttc), s["bold_right"])]]
+    totals = [[_p(f("total_ht"), s["base"]), _p(f.money(invoice.total_ht), s["right"])],
+              [_p(f("total_vat"), s["base"]), _p(f.money(invoice.total_vat), s["right"])],
+              [_p(f("total_ttc"), s["bold"]), _p(f.money(invoice.total_ttc), s["bold_right"])]]
     if invoice.paid_at:
-        totals.append([_p("Déjà réglé", s["base"]), _p("-" + _euros(invoice.total_ttc), s["right"])])
-        totals.append([_p("Net à payer", s["bold"]), _p(_euros(0), s["bold_right"])])
+        totals.append([_p(f("already_paid"), s["base"]), _p(f.money(-invoice.total_ttc), s["right"])])
+        totals.append([_p(f("to_pay"), s["bold"]), _p(f.money(0), s["bold_right"])])
     vat_table = Table(vat_rows, colWidths=[20 * mm, 28 * mm, 24 * mm])
     vat_table.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), FONT), ("LINEBELOW", (0, 0), (-1, 0), 0.5, colors.HexColor("#9ca3af")),
                                    ("LEFTPADDING", (0, 0), (-1, -1), 2)]))
@@ -164,19 +181,32 @@ def render_pdf(invoice, settings: InvoicingSettings) -> bytes:
     # Paiement et mentions
     mentions = []
     if invoice.credited_invoice_id:
-        mentions.append(invoice.note or f"Avoir sur la facture {invoice.credited_invoice.number} "
-                                        f"du {invoice.credited_invoice.issue_date:%d/%m/%Y}.")
+        mentions.append(invoice.note or f("credit_of", number=invoice.credited_invoice.number,
+                                          date=f.day(invoice.credited_invoice.issue_date)) + ".")
+    deposits = list(invoice.deducted_deposits.order_by("issue_date", "pk")) if invoice.pk else []
+    if deposits:
+        mentions.append(f("deposits_deducted", numbers=", ".join(
+            f"{d.number} ({f.day(d.issue_date)}, {f.money(d.total_ttc)})" for d in deposits)))
     if invoice.paid_at:
-        mentions.append(f"Facture acquittée le {invoice.paid_at:%d/%m/%Y}" + (f" ({invoice.payment_method})." if invoice.payment_method else "."))
+        mentions.append(f("paid_on", date=f.day(invoice.paid_at)) + (f" ({invoice.payment_method})." if invoice.payment_method else "."))
     elif not invoice.is_credit_note:
-        mentions.append(invoice.payment_terms or "Paiement à réception de la facture.")
+        mentions.append(invoice.payment_terms or f("pay_on_receipt"))
         if seller.get("iban"):
-            mentions.append(f"Règlement par virement : IBAN {seller['iban']}")
-    mentions.append(f"Nature des opérations : {OPERATION_LABELS.get(settings.operation_category, settings.operation_category)}.")
+            mentions.append(f("transfer", iban=seller["iban"]))
+    # Nature des opérations d'après les lignes de la facture (à défaut, celle des paramètres)
+    natures = {line.nature for line in invoice.lines.all()} - {""}
+    category = ("both" if len(natures) > 1 else natures.pop()) if natures else settings.operation_category
+    nature = f(category) if category in ("goods", "services", "both") else category
+    mentions.append(f("operations", nature=nature))
     if settings.vat_on_debits:
-        mentions.append("Option pour le paiement de la taxe d'après les débits.")
-    if settings.vat_exemption and not invoice.total_vat:
-        mentions.append(settings.vat_exemption)
+        mentions.append(f("debits"))
+    if invoice.total_vat_eur is not None and invoice.currency != "EUR":
+        rate = f"{invoice.tax_exchange_rate.normalize():f}"
+        mentions.append(f("vat_in_eur", vat=f.money(invoice.total_vat_eur, "EUR"), currency=invoice.currency,
+                          rate=rate if f.lang == "en" else rate.replace(".", ",")))
+    if any(not Decimal(r["rate"]) for r in invoice.vat_breakdown) and (invoice.vat_exemption or invoice.zero_vat_category
+                                                                        or settings.vat_exemption):
+        mentions.append(exemption_reason(invoice, settings))
     for code, text in legal_notes(invoice, settings):
         if code in ("PMD", "PMT", "AAB"):
             mentions.append(text)
@@ -187,9 +217,9 @@ def render_pdf(invoice, settings: InvoicingSettings) -> bytes:
 
     identity = " · ".join(filter(None, [
         " ".join(filter(None, [seller.get("name"), seller.get("legal_form"),
-                               f"au capital de {seller['capital']}" if seller.get("capital") else ""])),
+                               f("capital", capital=seller["capital"]) if seller.get("capital") else ""])),
         f"SIREN {seller['siren']}" if seller.get("siren") else "", f"SIRET {seller['siret']}" if seller.get("siret") else "",
-        seller.get("rcs"), f"TVA {seller['vat_number']}" if seller.get("vat_number") else ""]))
+        seller.get("rcs"), f"{f('vat')} {seller['vat_number']}" if seller.get("vat_number") else ""]))
     footer = "\n".join(filter(None, [identity, settings.footer]))
 
     def page_footer(canvas, document):
@@ -200,11 +230,17 @@ def render_pdf(invoice, settings: InvoicingSettings) -> bytes:
         for text in reversed(footer.splitlines()):
             canvas.drawCentredString(A4[0] / 2, y, text[:180])
             y += 3.2 * mm
-        canvas.drawRightString(A4[0] - 18 * mm, 6 * mm, f"{invoice.number} - page {document.page}")
+        canvas.drawRightString(A4[0] - 18 * mm, 6 * mm, f"{invoice.number} - {f('page')} {document.page}")
         canvas.restoreState()
 
     doc.build(story, onFirstPage=page_footer, onLaterPages=page_footer)
     return buffer.getvalue()
+
+
+def _title_key(invoice) -> str:
+    if invoice.is_credit_note:
+        return "credit_note"
+    return "deposit_invoice" if getattr(invoice, "is_deposit", False) else "invoice"
 
 
 def _srgb_profile() -> bytes:
@@ -236,8 +272,9 @@ def build_facturx_pdf(invoice) -> bytes:
     xml = build_cii(invoice, settings)
     facturx.xml_check_xsd(xml, flavor="factur-x", level="en16931")  # lève une exception si le XML est invalide
     pdf = _add_output_intent(render_pdf(invoice, settings))
-    title = f"{'Avoir' if invoice.is_credit_note else 'Facture'} {invoice.number}"
+    language = i18n.lang_of(getattr(invoice, "language", "fr"))
+    title = f"{i18n.label(_title_key(invoice), language)} {invoice.number}"
     return facturx.generate_from_binary(
-        pdf, xml, flavor="factur-x", level="en16931", check_xsd=False, lang="fr-FR",
+        pdf, xml, flavor="factur-x", level="en16931", check_xsd=False, lang=i18n.PDF_LANG[language],
         pdf_metadata={"author": invoice.seller.get("name", ""), "keywords": "Factur-X, facture", "title": title,
                       "subject": f"{title} - {invoice.buyer_name}"})

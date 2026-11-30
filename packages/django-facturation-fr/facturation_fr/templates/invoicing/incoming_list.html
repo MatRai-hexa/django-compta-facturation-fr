@@ -20,7 +20,7 @@
     <tbody>{% for i in page %}
       <tr><td>{{ i.seller_name }} <span class="small text-muted">{{ i.seller_siren }}</span></td>
         <td><a href="{% url 'invoicing:incoming_detail' i.pk %}">{{ i.number }}</a>{% if i.is_credit_note %} <span class="badge bg-secondary">avoir</span>{% endif %}</td>
-        <td>{{ i.issue_date|date:"d/m/Y" }}</td><td class="text-end">{{ i.total_ttc|floatformat:"2g" }} €</td>
+        <td>{{ i.issue_date|date:"d/m/Y" }}</td><td class="text-end">{{ i.total_ttc|floatformat:"2g" }} {{ i.currency }}</td>
         <td class="small">{{ i.due_date|date:"d/m/Y"|default:"—" }}</td>
         <td class="small">{{ i.status_label }}{% if i.status_reason %}<div class="text-muted">{{ i.status_reason|truncatechars:60 }}</div>{% endif %}</td></tr>
     {% empty %}<tr><td colspan="6" class="text-muted">Aucune facture reçue.</td></tr>{% endfor %}</tbody>

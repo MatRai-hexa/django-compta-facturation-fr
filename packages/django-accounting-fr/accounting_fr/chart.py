@@ -35,6 +35,7 @@ ACCOUNTS = [
     ("445712", "TVA collectée 10 %", "liability"),
     ("445713", "TVA collectée 5,5 %", "liability"),
     ("445714", "TVA collectée 2,1 %", "liability"),
+    ("445715", "TVA collectée 8,5 % (DOM)", "liability"),
     ("445800", "TVA collectée en attente d'encaissement", "liability"),
     ("467100", "Stripe - fonds à recevoir", "asset"),
     ("467200", "PayPal - fonds à recevoir", "asset"),
@@ -59,6 +60,8 @@ ACCOUNTS = [
     ("681120", "Dotations aux amortissements des immobilisations corporelles", "expense"),
     ("681600", "Dotations aux dépréciations des immobilisations", "expense"),
     ("707000", "Ventes de marchandises", "revenue"),
+    ("707200", "Ventes de marchandises dans l'Union européenne", "revenue"),
+    ("707300", "Ventes de marchandises à l'export", "revenue"),
     ("708500", "Ports et frais accessoires facturés", "revenue"),
     ("709700", "Rabais, remises et ristournes accordés", "revenue"),
     ("758000", "Produits divers de gestion courante", "revenue"),
@@ -84,6 +87,7 @@ VAT_RATES = [
     (Decimal("0.2000"), "TVA 20 %", "445711"),
     (Decimal("0.1000"), "TVA 10 %", "445712"),
     (Decimal("0.0550"), "TVA 5,5 %", "445713"),
+    (Decimal("0.0850"), "TVA 8,5 % (DOM)", "445715"),
     (Decimal("0.0210"), "TVA 2,1 %", "445714"),
     (Decimal("0.0000"), "Exonéré / non soumis", None),
 ]
@@ -103,6 +107,9 @@ SETTINGS_ACCOUNTS = {
     "vat_payable_account": "445510",
     "vat_credit_account": "445671",
     "pending_vat_account": "445800",
+    "deposit_account": "419100",
+    "eu_sales_account": "707200",
+    "export_sales_account": "707300",
 }
 
 

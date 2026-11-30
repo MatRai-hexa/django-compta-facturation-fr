@@ -40,7 +40,9 @@
     {% if perms.accounting.export_data %}<a class="small no-print" href="?{{ request.GET.urlencode }}&format=ca3">CSV</a>{% endif %}
   </div>
   <p class="small text-muted">Lignes du formulaire, établies depuis la comptabilité : à contrôler avant télédéclaration. Les opérations
-    non imposables (taux 0) sont à ventiler entre exportations (04), autres opérations (05) et livraisons intracommunautaires (06).</p>
+    non imposables (taux 0) sont rangées d'après le territoire du client noté sur la vente : exportations (04, case E1),
+    livraisons intracommunautaires de biens (06, case F2), autres opérations dont prestations de services intracommunautaires
+    (05, case E2) ; une vente sans territoire (saisie manuelle, ancienne écriture) reste en 05, à reclasser au besoin.</p>
   <table class="table table-sm align-middle mb-0">
     <thead><tr><th style="width:4rem">Ligne</th><th>Libellé</th><th class="text-end">Base HT</th><th class="text-end">Taxe</th></tr></thead>
     <tbody>

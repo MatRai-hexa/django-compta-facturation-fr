@@ -61,6 +61,17 @@ class Allowance:
 
 
 @dataclass
+class Comment:
+    """
+    Ligne de commentaire (titre de chapitre, texte) : sans quantité ni montant, hors des totaux. Placée parmi
+    les `Item` de la facture, elle garde sa place à l'impression ; dans le XML, elle devient la note de la
+    ligne facturée qui la suit (BT-127), ou une note d'en-tête (BT-22) après la dernière ligne.
+    """
+    text: str
+    title: bool = False  # titre de chapitre (imprimé en gras)
+
+
+@dataclass
 class Computed:
     lines: list = field(default_factory=list)       # [{description, quantity, unit, net_price, net_amount, vat_rate}]
     allowances: list = field(default_factory=list)  # [{label, amount, vat_rate}] montants HT
@@ -123,7 +134,9 @@ def compute(items: list[Item], allowances: list[Allowance] = (), prices_include_
         result.lines.append({
             "description": item.description, "quantity": quantity, "unit": item.unit, "vat_rate": rate_of(item.vat_rate),
             "nature": item.nature,
-            "net_amount": net, "net_price": (net / quantity).quantize(Decimal("0.000001")) if quantity else net,
+            # Prix HT saisi : conservé tel quel (93,357 € reste 93,357 €) ; prix TTC : déduit du montant HT réparti
+            "net_amount": net, "net_price": Decimal(item.unit_price).quantize(Decimal("0.000001")) if not prices_include_tax
+            else ((net / quantity).quantize(Decimal("0.000001")) if quantity else net),
         })
         result.lines_total += net
     result.total_ttc = result.total_ht + result.total_vat

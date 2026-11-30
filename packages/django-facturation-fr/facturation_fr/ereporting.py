@@ -280,7 +280,7 @@ def _invoice(parent, invoice, settings, seller):
     element = _el(parent, "Invoice")
     _el(element, "ID", invoice.number)
     _el(element, "IssueDate", _day(invoice.issue_date))
-    _el(element, "TypeCode", "381" if invoice.is_credit_note else "380")
+    _el(element, "TypeCode", "381" if invoice.is_credit_note else "386" if invoice.is_deposit else "380")
     _el(element, "CurrencyCode", invoice.currency)
     if invoice.due_date:
         _el(element, "DueDate", _day(invoice.due_date))

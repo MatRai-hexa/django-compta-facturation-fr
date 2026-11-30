@@ -5,9 +5,9 @@
 {% block accounting_content %}
 <h1 class="h3 mb-2">{% if editing %}Modifier le brouillon{% else %}Nouvelle écriture{% endif %}</h1>
 <p class="text-muted small mb-4">
-  Pour les opérations hors boutique : facture fournisseur, frais Stripe ou PayPal, virement du prestataire vers la banque
-  (ex. débit 512000 Banque / crédit 467100 Stripe)…
-  Les ventes et encaissements de la boutique sont comptabilisés automatiquement.
+  Pour les opérations qui ne sont pas comptabilisées automatiquement : frais bancaires, charges, opérations
+  diverses, virement interne (ex. débit 627000 Services bancaires / crédit 512000 Banque)…
+  Les ventes et les encaissements saisis dans l'application sont comptabilisés automatiquement.
 </p>
 
 <form method="post">

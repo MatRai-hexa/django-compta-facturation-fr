@@ -425,6 +425,19 @@ class AccountingSettings(models.Model):
     transfer_account = models.ForeignKey(Account, verbose_name="Virements internes", null=True, blank=True,
                                          on_delete=models.PROTECT, related_name="+",
                                          help_text="Compte de liaison (580) des virements entre deux journaux de trésorerie.")
+    deposit_account = models.ForeignKey(Account, verbose_name="Acomptes reçus des clients", null=True, blank=True,
+                                        on_delete=models.PROTECT, related_name="+",
+                                        help_text="Avances et acomptes facturés aux clients (419100), soldés à la "
+                                                  "facture finale.")
+    eu_sales_account = models.ForeignKey(
+        Account, verbose_name="Ventes dans l'UE", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+        help_text="Produit des ventes aux clients de l'UE (livraisons intracommunautaires, prestations "
+                  "autoliquidées). Vide : compte de vente habituel. Un compte propre à la ligne (famille "
+                  "d'articles) reste prioritaire.")
+    export_sales_account = models.ForeignKey(
+        Account, verbose_name="Ventes à l'export", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+        help_text="Produit des ventes hors UE (exportations, DOM). Vide : compte de vente habituel. Un compte "
+                  "propre à la ligne (famille d'articles) reste prioritaire.")
 
     class Meta:
         verbose_name = "Paramètres comptables"
