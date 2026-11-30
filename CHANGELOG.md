@@ -43,7 +43,7 @@
   renseignés (419100, 707200, 707300, créés au besoin) sur une comptabilité existante.
 - **TVA 8,5 % (DOM)** au plan comptable par défaut : compte 445715 « TVA collectée 8,5 % (DOM) » et taux 0,0850,
   ligne 10 de l'aide à la CA3. Une comptabilité existante l'obtient en relançant `install_chart` (seuls les comptes et
-  taux absents sont créés). Message d'un taux non paramétré : indique où l'ajouter (administration › Taux de TVA).
+  taux absents sont créés) ; migration `0017_vat_dom_8_5` : ajoutés à une comptabilité existante. Message d'un taux non paramétré : indique où l'ajouter (administration › Taux de TVA).
 
 ## 0.3.0
 
