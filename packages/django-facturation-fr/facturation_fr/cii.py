@@ -80,12 +80,14 @@ def exemption_reason(invoice, settings) -> str:
 def _tax(parent, rate, zero):
     tax = _el(parent, "ram:CategoryTradeTax" if parent.tag.endswith("AllowanceCharge") else "ram:ApplicableTradeTax")
     _el(tax, "ram:TypeCode", "VAT")
-    _el(tax, "ram:CategoryCode", _category(rate, zero))
-    _el(tax, "ram:RateApplicablePercent", _percent(rate))
+    category = _category(rate, zero)
+    _el(tax, "ram:CategoryCode", category)
+    if category != "O":  # hors champ de la TVA : pas de taux (BR-O-05)
+        _el(tax, "ram:RateApplicablePercent", _percent(rate))
     return tax
 
 
-def _party(parent, tag, name, address, postal_code, city, country, siren="", vat_number="", email=""):
+def _party(parent, tag, name, address, postal_code, city, country, siren="", vat_number="", email="", fiscal=False):
     party = _el(parent, tag)
     _el(party, "ram:Name", name)
     if siren:
@@ -105,6 +107,9 @@ def _party(parent, tag, name, address, postal_code, city, country, siren="", vat
     if vat_number:
         registration = _el(party, "ram:SpecifiedTaxRegistration")
         _el(registration, "ram:ID", vat_number.replace(" ", ""), schemeID="VA")
+    elif fiscal and siren:  # sans n° de TVA (franchise en base) : numéro fiscal (BT-32), exigé avec une exonération (BR-E-02)
+        registration = _el(party, "ram:SpecifiedTaxRegistration")
+        _el(registration, "ram:ID", siren, schemeID="FC")
     return party
 
 
@@ -165,11 +170,14 @@ def build_cii(invoice, settings) -> bytes:
     agreement = _el(transaction, "ram:ApplicableHeaderTradeAgreement")
     if invoice.buyer_reference:
         _el(agreement, "ram:BuyerReference", invoice.buyer_reference)
+    # Opération hors champ de la TVA (catégorie O) : aucun n° de TVA, ni du vendeur ni de l'acheteur (BR-O-02)
+    not_subject = invoice.zero_vat_category == "O" and any(not Decimal(row["rate"]) for row in invoice.vat_breakdown)
     _party(agreement, "ram:SellerTradeParty", seller.get("name", ""), seller.get("address", ""), seller.get("postal_code", ""),
-           seller.get("city", ""), seller.get("country", "FR"), seller.get("siren", ""), seller.get("vat_number", ""),
-           seller.get("email", ""))
+           seller.get("city", ""), seller.get("country", "FR"), seller.get("siren", ""),
+           "" if not_subject else seller.get("vat_number", ""), seller.get("email", ""), fiscal=True)
     _party(agreement, "ram:BuyerTradeParty", invoice.buyer_name, invoice.buyer_address, invoice.buyer_postal_code,
-           invoice.buyer_city, invoice.buyer_country, invoice.buyer_siren, invoice.buyer_vat_number, invoice.buyer_email)
+           invoice.buyer_city, invoice.buyer_country, invoice.buyer_siren, "" if not_subject else invoice.buyer_vat_number,
+           invoice.buyer_email)
     if invoice.buyer_reference:
         _el(_el(agreement, "ram:BuyerOrderReferencedDocument"), "ram:IssuerAssignedID", invoice.buyer_reference)
 
@@ -204,7 +212,8 @@ def build_cii(invoice, settings) -> bytes:
             _el(tax, "ram:ExemptionReasonCode", i18n.EXEMPTIONS[category][0])
         if settings.vat_on_debits:
             _el(tax, "ram:DueDateTypeCode", "5")  # TVA exigible à la date de facturation (option pour les débits)
-        _el(tax, "ram:RateApplicablePercent", _percent(row["rate"]))
+        if category != "O":
+            _el(tax, "ram:RateApplicablePercent", _percent(row["rate"]))
     for allowance in invoice.allowances:
         charge = _el(settlement, "ram:SpecifiedTradeAllowanceCharge")
         _el(_el(charge, "ram:ChargeIndicator"), "udt:Indicator", "false")

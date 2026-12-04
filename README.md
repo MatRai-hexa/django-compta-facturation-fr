@@ -32,7 +32,7 @@ Python 3.11 et plus, Django 5.2. SQLite ou PostgreSQL. Les libellés d'applicati
 
 ```bash
 python -m venv .venv && . .venv/bin/activate          # Windows : .venv\Scripts\activate
-pip install -e packages/django-accounting-fr -e packages/django-facturation-fr dj-database-url
+pip install -e packages/django-accounting-fr -e "packages/django-facturation-fr[schematron]" dj-database-url
 python manage.py test accounting_fr facturation_fr
 DATABASE_URL=postgres://utilisateur:mdp@localhost:5432/test python manage.py test accounting_fr facturation_fr
 ```

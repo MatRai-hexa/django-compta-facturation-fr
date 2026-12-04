@@ -23,7 +23,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from . import conf, i18n
+from . import conf, i18n, schematron
 from .cii import build_cii, exemption_reason, legal_notes
 from .models import InvoicingSettings
 
@@ -309,6 +309,7 @@ def build_facturx_pdf(invoice) -> bytes:
     settings = InvoicingSettings.get()
     xml = build_cii(invoice, settings)
     facturx.xml_check_xsd(xml, flavor="factur-x", level="en16931")  # lève une exception si le XML est invalide
+    schematron.check(xml)  # règles métier EN 16931 (si saxonche est installé) ; lève SchematronError
     pdf = _add_output_intent(render_pdf(invoice, settings))
     language = i18n.lang_of(getattr(invoice, "language", "fr"))
     title = f"{i18n.label(_title_key(invoice), language)} {invoice.number}"

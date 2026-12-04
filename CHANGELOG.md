@@ -61,7 +61,14 @@ Audit du 04/12/2026 ; chaque défaut a été reproduit avant correction et est c
     de banque, `accounting_fr.api.post_payment`) ; `verifier_factures` contrôle que les règlements restent entre 0 et
     le total.
 
-**Reste à traiter** (audit) : contrôle schematron EN 16931 (moteur XSLT 2 / Java, non embarquable).
+- **Contrôle schematron EN 16931** à chaque émission, sans serveur externe : les règles métier du profil EN 16931
+  (règles `factur-x`) s'exécutent dans le processus avec Saxon-HE (`saxonche`, extra `[schematron]`, installé par la CI).
+  Réglage `INVOICING["SCHEMATRON"]` : `"auto"` (défaut), `True` (obligatoire), `False` ; une règle bloquante enfreinte
+  annule l'émission, les avertissements sont journalisés. Premiers constats corrigés :
+  - vendeur sans n° de TVA (franchise en base) : numéro fiscal du vendeur (SIREN, `schemeID="FC"`) ajouté au XML (BR-E-02) ;
+  - catégorie O (hors champ de la TVA) : ni n° de TVA du vendeur ou de l'acheteur, ni taux dans le XML (BR-O-02, BR-O-05).
+
+Plus rien dans « Reste à traiter » pour l'audit ; les règles françaises du flux CTC (EXTENDED-CTC-FR) ne sont pas contrôlées.
 
 ## 0.4.0
 

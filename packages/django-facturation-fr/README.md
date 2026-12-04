@@ -140,9 +140,11 @@ statuts reportés à la main) et **Plateforme simulée** (tests). Une plateforme
 
 ## Limites
 
-- Le contrôle **schematron** EN 16931 (règles métier) demande un moteur XSLT 2 (Saxon, Java) : non
-  exécuté ici ; les règles principales (BR-CO-10/13/15/17, BR-S-02, BR-CO-25, mentions) sont garanties
-  par le code et les tests. La conformité PDF/A n'a pas été vérifiée avec veraPDF.
+- Le contrôle **schematron** EN 16931 (règles métier) s'exécute à chaque émission avec Saxon-HE (`saxonche`, extra
+  `pip install django-facturation-fr[schematron]`), sur les règles du profil EN 16931 fournies par `factur-x` ; une règle
+  bloquante enfreinte annule l'émission. Réglage `INVOICING["SCHEMATRON"]` : `"auto"` (défaut, sans `saxonche` l'émission
+  continue sans ce contrôle), `True` (obligatoire), `False`. Les règles françaises (CTC FR) ne sont pas contrôlées.
+  La conformité PDF/A n'a pas été vérifiée avec veraPDF.
 - Aucun connecteur vers une plateforme agréée réelle n'est encore fourni (choix du prestataire à faire) ;
   en dépôt manuel, le flux 10 (XML) se télécharge pour être déposé sur le portail de la plateforme.
 - E-reporting : les acomptes (TVA exigible à l'encaissement sur les livraisons de biens) et le régime de la marge

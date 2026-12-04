@@ -21,6 +21,8 @@ Réglages d'intégration, à définir dans le projet hôte (tous facultatifs) :
         "PLATFORM_OPTIONS": {"ma-plateforme": {"api_key": "...", "url": "https://..."}},
         # Taux de TVA admis sur une facture (chaînes ou décimaux) ; par défaut, les taux en vigueur en France.
         "VAT_RATES": ["0", "0.20", "0.10", "0.055", "0.021"],
+        # Contrôle schematron EN 16931 du XML (paquet saxonche) : "auto" (si installé), True (obligatoire), False.
+        "SCHEMATRON": "auto",
         # Plateforme simulée : proposée seulement si settings.DEBUG, sauf réglage explicite (True/False).
         "ALLOW_SANDBOX": False,
     }
@@ -29,7 +31,7 @@ from django.conf import settings
 from django.utils.module_loading import import_string
 
 DEFAULTS = {"BASE_TEMPLATE": "invoicing/standalone_base.html", "SELLER": None, "BRANDING": None,
-            "DOCUMENT_URL": None, "ON_ISSUED": [], "ON_PAYMENT": [], "ON_RECEIVED_STATUS": [], "PLATFORMS": [], "PLATFORM_OPTIONS": {}, "VAT_RATES": None,
+            "DOCUMENT_URL": None, "ON_ISSUED": [], "ON_PAYMENT": [], "ON_RECEIVED_STATUS": [], "PLATFORMS": [], "PLATFORM_OPTIONS": {}, "VAT_RATES": None, "SCHEMATRON": "auto",
             "ALLOW_SANDBOX": None}
 
 # Taux de TVA français : métropole (20, 10, 5,5, 2,1), Corse (13, 0,9, 1,05), DOM (8,5, 2,1, 1,05), exonéré (0)
