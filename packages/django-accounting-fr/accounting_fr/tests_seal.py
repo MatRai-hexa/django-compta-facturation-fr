@@ -1,4 +1,5 @@
 """Empreinte chaînée des écritures validées et sceau de clôture."""
+from unittest.mock import patch
 from datetime import date
 from decimal import Decimal as D
 import io
@@ -16,6 +17,18 @@ from . import seal
 from .models import Account, AccountingSettings, FiscalPeriod, LedgerEntry, SealChain, Transaction
 from .posting import Line, close_period, post_entry, reverse_entry
 from .tests import accountant
+
+
+def setUpModule():
+    """Les exercices de ces tests se clôturent « après leur fin » : date du jour reportée au-delà de 2026."""
+    global _closing_patch
+    _closing_patch = patch("accounting_fr.posting.closing_day", return_value=date(2100, 1, 1))
+    _closing_patch.start()
+
+
+def tearDownModule():
+    _closing_patch.stop()
+
 
 
 def acc(code):

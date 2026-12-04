@@ -1,4 +1,5 @@
 """Lettrage des comptes de tiers : automatique, manuel, écarts, délettrage, balance âgée, écrans, FEC."""
+from unittest.mock import patch
 from datetime import date
 from decimal import Decimal
 import io
@@ -14,6 +15,18 @@ from .fec_check import check_fec
 from .models import Account, FiscalPeriod, Journal, LedgerEntry, Transaction
 from .posting import Line, close_period, generate_opening_entries, post_entry
 from .reconciliation import ReconciliationError
+
+
+def setUpModule():
+    """Les exercices de ces tests se clôturent « après leur fin » : date du jour reportée au-delà de 2026."""
+    global _closing_patch
+    _closing_patch = patch("accounting_fr.posting.closing_day", return_value=date(2100, 1, 1))
+    _closing_patch.start()
+
+
+def tearDownModule():
+    _closing_patch.stop()
+
 
 ALICE = api.Party("alice@example.com", "Alice Martin")
 BOB = api.Party("bob@example.com", "Bob Durand")

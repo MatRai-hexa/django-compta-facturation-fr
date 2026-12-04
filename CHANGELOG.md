@@ -1,5 +1,41 @@
 # Journal des versions
 
+## Non publié — corrections de l'audit (points 1 à 7)
+
+Audit du 04/12/2026 ; chaque défaut a été reproduit avant correction et est couvert par un test
+(`accounting_fr/tests_audit.py`, `facturation_fr/tests_integrite.py`).
+
+- **1. Un seul avoir par facture.** `credit_invoice` refuse une facture déjà créditée (même avec une autre clé),
+  sous verrou ; rejouer la même clé renvoie toujours l'avoir existant. Côté comptabilité, `post_credit_note` lie
+  l'avoir à la vente (`reversal_of`) et refuse un second avoir ; `reverse_entry` refuse d'annuler une écriture déjà
+  annulée par un avoir, et inversement.
+- **2. Numérotation chronologique.** Une facture ne peut plus être datée avant la dernière facture de sa série
+  (préfixe et année) : `InvoicingError`, sans consommer de numéro. Même jour accepté ; autre année = autre série.
+- **3. Factures émises inaltérables.** Suppression bloquée aussi par `QuerySet.delete()` et les cascades (signaux
+  `pre_delete` sur `Invoice` et `InvoiceLine`, comme pour les écritures) ; l'administration devient une consultation
+  seule (plus d'erreur 500 à l'enregistrement). Nouvelle commande `python manage.py verifier_factures` : PDF conforme
+  à son empreinte SHA-256, numérotation continue et chronologique (code de sortie 1 en cas d'anomalie).
+- **4. Exercices.** L'exercice civil n'est créé automatiquement que s'il prolonge sans trou le dernier exercice (ou,
+  à la toute première écriture, s'il est dans l'année du jour ±1) : une date erronée comme 2062 est refusée.
+  `close_period` refuse : une clôture avant la date de fin, un exercice précédent non clôturé, une chaîne
+  d'empreintes en anomalie. Un exercice clôturé est en lecture seule dans l'administration (dates, nom, sceau).
+- Tests existants adaptés (clôtures simulées après la fin d'exercice, factures datées dans l'ordre).
+
+- django-accounting-fr : **sceau v2** — l'empreinte couvre aussi l'exercice, les étiquettes (`tags`) et la base HT de
+  chaque ligne de TVA (`vat_base`, base de la CA3). Les écritures déjà scellées (v1) restent vérifiables et sont
+  comptées dans `verify()["legacy"]` : leurs nouveaux champs ne sont protégés qu'à partir de la prochaine validation.
+- **Avoir sur prestation à TVA à l'encaissement** : la TVA déjà devenue exigible est reprise sur 4457x, seule la part
+  encore en attente l'est sur 4458 (au prorata si l'encaissement est partiel) ; plus d'écriture déséquilibrée en CA3.
+- django-facturation-fr : **contrôles à l'émission** — taux de TVA parmi les taux français (réglage
+  `INVOICING["VAT_RATES"]`) ; motif d'exonération obligatoire dès qu'une ligne est à 0 % ; échéance jamais avant
+  l'émission et, pour un client professionnel, au plus 60 jours (ou 45 jours fin de mois, art. L441-10) ; facture à
+  total négatif refusée (émettre un avoir) ; mentions du vendeur : forme juridique toujours (« EI » pour un
+  entrepreneur individuel), capital et RCS pour une société. Les avoirs ne sont pas soumis aux contrôles de taux,
+  d'exonération et d'échéance (ils reprennent la facture annulée).
+
+**Reste à traiter** (audit) : schematron EN 16931 ; plateforme simulée interdite hors `DEBUG` ; `defusedxml` pour le
+CAMT ; audit des paramètres ; paiements partiels ; CA3 sur écritures validées par défaut.
+
 ## 0.4.0
 
 - django-facturation-fr : **factures en devise** (`currency`, code ISO 4217) ; une facture en devise qui

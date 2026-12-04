@@ -1,4 +1,5 @@
 """Rapprochement bancaire : formats de relevés, import, pointage, écritures depuis le relevé, état, écrans."""
+from unittest.mock import patch
 from datetime import date
 from decimal import Decimal
 import base64
@@ -12,6 +13,18 @@ from django.urls import reverse
 from . import api, bank, bank_formats
 from .models import Account, BankLine, BankStatement, FiscalPeriod, Journal, LedgerEntry, Transaction
 from .posting import Line, close_period, generate_opening_entries, post_entry
+
+
+def setUpModule():
+    """Les exercices de ces tests se clôturent « après leur fin » : date du jour reportée au-delà de 2026."""
+    global _closing_patch
+    _closing_patch = patch("accounting_fr.posting.closing_day", return_value=date(2100, 1, 1))
+    _closing_patch.start()
+
+
+def tearDownModule():
+    _closing_patch.stop()
+
 
 D = Decimal
 

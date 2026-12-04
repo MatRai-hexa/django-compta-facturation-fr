@@ -92,7 +92,8 @@ class IncomingTest(TestCase):
         supplier_invoice = api.issue_invoice(
             "fournisseur:1", api.Buyer("Atelier Dupont", "12 rue des Lilas", "69001", "Lyon", siren="123456789"),
             [api.Item("Ramettes de papier", 10, D("4.50"))],
-            prices_include_tax=False, due_date=date(2026, 11, 1), payment_terms="30 jours")
+            prices_include_tax=False, issue_date=date(2026, 10, 2), due_date=date(2026, 11, 1),
+            payment_terms="30 jours")
         self.content = supplier_invoice.pdf.read()
         configure_seller()  # retour à notre identité (SIREN 123456789)
 
@@ -160,7 +161,7 @@ def xml_of(report):
 @override_settings(MEDIA_ROOT=MEDIA, INVOICING={})
 class EReportingTest(TestCase):
     def setUp(self):
-        configure_seller()
+        configure_seller(vat_exemption="Exonération de TVA (opération hors UE ou intracommunautaire)")
         configure_ereporting()
 
     def test_periods(self):
@@ -312,7 +313,7 @@ class PagesTest(TestCase):
     def setUp(self):
         configure_seller(seller_name="Fournisseur SAS", seller_siret="73282932000074")
         self.supplier_pdf = api.issue_invoice("f", api.Buyer("Nous", "1 rue", "69001", "Lyon", siren="123456789"),
-                                              [api.Item("Carton", 1, D("10"))]).pdf.read()
+                                              [api.Item("Carton", 1, D("10"))], issue_date=date(2026, 1, 2)).pdf.read()
         configure_seller()
         user = get_user_model().objects.create_user(username="c@x.fr", email="c@x.fr", password="x" * 12)
         user.user_permissions.add(*Permission.objects.filter(content_type__app_label="invoicing"))
@@ -332,7 +333,7 @@ class PagesTest(TestCase):
         self.assertEqual(self.client.get(reverse("invoicing:incoming_file", args=[incoming.pk]))["Content-Type"], "application/pdf")
 
     def test_dashboard_manual_deposit_and_ereport_csv(self):
-        invoice = api.issue_invoice("pro", COMPANY, [api.Item("Lot", 1, D("120"))])
+        invoice = api.issue_invoice("pro", COMPANY, [api.Item("Lot", 1, D("120"))], issue_date=date(2026, 9, 1))
         self.client.post(reverse("invoicing:sync"))
         transmission = Transmission.objects.get(invoice=invoice)
         page = self.client.get(reverse("invoicing:einvoicing"))

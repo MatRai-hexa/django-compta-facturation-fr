@@ -10,6 +10,8 @@ import secrets
 
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 
 
 class InvoicingSettings(models.Model):
@@ -227,6 +229,20 @@ class InvoiceLine(models.Model):
         if self.pk:
             raise ValidationError("Une ligne de facture émise ne se modifie pas.")
         super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Une ligne de facture émise ne se supprime pas.")
+
+
+@receiver(pre_delete, sender=Invoice)
+def _protect_invoice(sender, instance, **kwargs):
+    """Aussi pour `QuerySet.delete()` et les cascades, qui ne passent pas par `Invoice.delete()`."""
+    raise ValidationError("Une facture émise ne se supprime pas.")
+
+
+@receiver(pre_delete, sender=InvoiceLine)
+def _protect_invoice_line(sender, instance, **kwargs):
+    raise ValidationError("Une ligne de facture émise ne se supprime pas.")
 
 
 

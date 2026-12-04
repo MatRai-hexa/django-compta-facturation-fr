@@ -15,7 +15,7 @@ Chaque émission porte une clé unique : la rejouer renvoie la facture déjà é
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date as date_type
+from datetime import date as date_type, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 import hashlib
 import logging
@@ -55,15 +55,53 @@ class Buyer:
 def _next_number(prefix: str, day: date_type) -> str:
     sequence, _ = InvoiceSequence.objects.get_or_create(prefix=prefix, year=day.year)
     sequence = InvoiceSequence.objects.select_for_update().get(pk=sequence.pk)
+    latest = (Invoice.objects.filter(number__startswith=f"{prefix}{day.year}-").order_by("-issue_date", "-pk").first())
+    if latest is not None and day < latest.issue_date:
+        raise InvoicingError(f"Numérotation chronologique : la facture {latest.number} est datée du "
+                             f"{latest.issue_date:%d/%m/%Y}, une facture suivante ne peut pas être datée du {day:%d/%m/%Y}.")
     sequence.last_number += 1
     sequence.save(update_fields=["last_number"])
     return f"{prefix}{day.year}-{sequence.last_number:05d}"
 
 
+INDIVIDUAL_FORMS = ("ei", "eirl", "entrepreneur individuel", "micro-entrepreneur", "micro entrepreneur",
+                    "auto-entrepreneur", "auto entrepreneur", "profession libérale")
+
+
 def _missing_seller_fields(seller: dict) -> list[str]:
     labels = {"name": "raison sociale", "address": "adresse", "postal_code": "code postal", "city": "ville",
-              "siren": "SIREN (ou SIRET)"}
-    return [label for key, label in labels.items() if not seller.get(key)]
+              "siren": "SIREN (ou SIRET)", "legal_form": "forme juridique (« EI » pour un entrepreneur individuel)"}
+    missing = [label for key, label in labels.items() if not seller.get(key)]
+    form = (seller.get("legal_form") or "").strip().lower()
+    if form and form not in INDIVIDUAL_FORMS:  # société : capital et immatriculation (art. R123-237 du code de commerce)
+        missing += [label for key, label in (("capital", "capital social"), ("rcs", "RCS")) if not seller.get(key)]
+    return missing
+
+
+def _check_rates(amounts, kind):
+    """Taux de TVA admis (hors avoir, qui reprend ceux de la facture annulée)."""
+    allowed = conf.vat_rates()
+    unknown = sorted({row["rate"] for row in amounts.vat if Decimal(row["rate"]).quantize(Decimal("0.0001")) not in allowed})
+    if unknown and kind != Invoice.Kind.CREDIT_NOTE:
+        raise InvoicingError("Taux de TVA inconnu : " + ", ".join(f"{Decimal(r) * 100:.2f} %".replace(".", ",") for r in unknown)
+                             + " (taux admis : " + ", ".join(f"{r * 100:.2f}".replace(".", ",") for r in sorted(allowed))
+                             + " % ; réglage INVOICING[\"VAT_RATES\"]).")
+
+
+def _end_of_month(day: date_type) -> date_type:
+    return ((day.replace(day=28) + timedelta(days=4)).replace(day=1)) - timedelta(days=1)
+
+
+def _check_payment_terms(buyer, issue_date, due_date, kind):
+    """Échéance entre professionnels : au plus 60 jours après l'émission, ou 45 jours fin de mois (art. L441-10)."""
+    if due_date is None or kind == Invoice.Kind.CREDIT_NOTE:
+        return
+    if due_date < issue_date:
+        raise InvoicingError("L'échéance précède la date d'émission.")
+    if (buyer.siren or buyer.vat_number) and due_date > max(issue_date + timedelta(days=60),
+                                                            _end_of_month(issue_date + timedelta(days=45))):
+        raise InvoicingError(f"Échéance au {due_date:%d/%m/%Y} : entre professionnels, le délai de paiement ne dépasse pas "
+                             "60 jours après l'émission (ou 45 jours fin de mois), art. L441-10 du code de commerce.")
 
 
 def _attach_pdf(invoice):
@@ -203,15 +241,23 @@ def _store(key, buyer, amounts, *, prices_include_tax, issue_date, sale_date, du
            zero_vat_category="", vat_exemption="", comments=(), is_deposit=False, deposits=()):
     currency, exchange_rate, vat_eur, zero_vat_category, vat_exemption = _check_international(
         buyer, amounts, currency, language, exchange_rate, zero_vat_category, vat_exemption)
+    if kind != Invoice.Kind.CREDIT_NOTE and amounts.total_ttc < 0:
+        raise InvoicingError("Le total d'une facture n'est pas négatif : émettre un avoir.")
+    _check_rates(amounts, kind)
+    settings = InvoicingSettings.get()
+    day = issue_date or timezone.localdate()
+    _check_payment_terms(buyer, day, due_date, kind)
+    if kind != Invoice.Kind.CREDIT_NOTE and any(not Decimal(row["rate"]) for row in amounts.vat) \
+            and not (vat_exemption or settings.vat_exemption):
+        raise InvoicingError("TVA à 0 % : indiquer le motif d'exonération (ex. « TVA non applicable, art. 293 B du CGI » dans "
+                             "les paramètres, ou `vat_exemption` / `zero_vat_category` sur la facture).")
     seller = conf.seller()
     missing = _missing_seller_fields(seller)
     if amounts.total_vat and not seller.get("vat_number"):
         missing.append("n° de TVA intracommunautaire (obligatoire dès qu'une facture comporte de la TVA)")
     if missing:
         raise InvoicingError("Identité du vendeur incomplète : " + ", ".join(missing) + " (paramètres de facturation).")
-    settings = InvoicingSettings.get()
     default_nature = "services" if settings.operation_category == "services" else "goods"
-    day = issue_date or timezone.localdate()
     document_type, document_id = document or ("", "")
     try:
         with transaction.atomic():
@@ -259,6 +305,15 @@ def credit_invoice(key: str, invoice: Invoice, reason: str = "", issue_date: dat
     existing = Invoice.objects.filter(key=key).first()
     if existing:
         return existing
+    with transaction.atomic():  # verrou : deux avoirs simultanés de la même facture ne passent pas ensemble
+        Invoice.objects.select_for_update().get(pk=invoice.pk)
+        return _credit_locked(key, invoice, reason, issue_date, paid_at)
+
+
+def _credit_locked(key, invoice, reason, issue_date, paid_at):
+    if invoice.credit_notes.exists():
+        raise InvoicingError(f"{invoice} a déjà un avoir ({invoice.credit_notes.first().number}) : "
+                             "une facture ne s'annule qu'une fois.")
     # Montants repris tels quels (et non recalculés) : l'avoir annule la facture au centime près
     amounts = Computed(
         lines=[{"description": l.description, "quantity": l.quantity, "unit": l.unit, "net_price": l.net_price,

@@ -39,8 +39,14 @@ def _iso(value):
     return value.isoformat() if value else ""
 
 
-def payload(txn) -> bytes:
-    """Contenu scellé d'une écriture (accès par attributs : utilisable avec les modèles historiques)."""
+def payload(txn, version: int = 2) -> bytes:
+    """
+    Contenu scellé d'une écriture (accès par attributs : utilisable avec les modèles historiques).
+
+    Version 2 (écritures validées depuis l'audit de décembre 2026) : ajoute l'exercice, les étiquettes (territoire,
+    autoliquidation) et la base HT de chaque ligne de TVA, qui alimentent la CA3. La version 1 reste reconnue pour
+    les écritures déjà scellées.
+    """
     lines = [[e.account.code, str(e.debit), str(e.credit), e.label, e.auxiliary_code, e.auxiliary_label,
               "" if e.vat_rate is None else str(e.vat_rate)]
              + ([e.currency, str(e.currency_amount)] if getattr(e, "currency", "") else [])  # lignes en devise seulement
@@ -51,6 +57,10 @@ def payload(txn) -> bytes:
         "type": txn.type, "document": [txn.document_type, txn.document_id], "validated_at": _iso(txn.validated_at),
         "lines": lines,
     }
+    if version >= 2:
+        data["v2"] = {"fiscal_period": txn.fiscal_period_id, "tags": getattr(txn, "tags", "") or "",
+                      "vat_bases": [str(getattr(e, "vat_base", None) if getattr(e, "vat_base", None) is not None else "")
+                                    for e in sorted(txn.entries.all(), key=lambda e: e.pk)]}
     return json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
@@ -94,7 +104,7 @@ def verify() -> dict:
     for txn in unsealed[:20]:
         errors.append({"index": None, "number": txn.number, "message": "Écriture validée sans empreinte (ajoutée hors validation)."})
     expected_index, previous = 0, GENESIS
-    seals = {}
+    seals, legacy = {}, 0
     sealed = (Transaction.objects.filter(seal_index__isnull=False).order_by("seal_index")
               .select_related("journal").prefetch_related("entries__account"))
     count = 0
@@ -110,6 +120,9 @@ def verify() -> dict:
         if not txn.is_validated:
             errors.append({"index": txn.seal_index, "number": txn.number, "message": "Écriture scellée repassée en brouillon."})
         value = digest(previous, payload(txn))
+        if value != txn.seal and digest(previous, payload(txn, version=1)) == txn.seal:
+            legacy += 1  # scellée avant l'extension du contenu scellé (version 1)
+            value = txn.seal
         if value != txn.seal:
             errors.append({"index": txn.seal_index, "number": txn.number,
                            "message": "Contenu modifié après validation (empreinte différente)."})
@@ -134,7 +147,7 @@ def verify() -> dict:
         if recorded != period.closing_seal:
             errors.append({"index": period.closing_index, "number": "",
                            "message": f"Sceau de clôture de l'exercice {period.name} non retrouvé dans la chaîne."})
-    return {"ok": not errors, "count": count, "errors": errors, "last_index": chain.last_index if chain else 0,
+    return {"ok": not errors, "count": count, "legacy": legacy, "errors": errors, "last_index": chain.last_index if chain else 0,
             "last_seal": (chain.last_seal if chain else "") or GENESIS, "checked_at": timezone.now()}
 
 

@@ -36,7 +36,13 @@ class PaymentAccountAdmin(admin.ModelAdmin):
 @admin.register(FiscalPeriod)
 class FiscalPeriodAdmin(admin.ModelAdmin):
     list_display = ["name", "date_start", "date_end", "is_closed", "closed_at"]
-    readonly_fields = ["is_closed", "closed_at", "closed_by"]
+    readonly_fields = ["is_closed", "closed_at", "closed_by", "closing_index", "closing_seal"]
+
+    def get_readonly_fields(self, request, obj=None):
+        """Un exercice clôturé ne se modifie plus : dates, nom et sceau en lecture seule."""
+        if obj is not None and obj.is_closed:
+            return ["name", "date_start", "date_end", *self.readonly_fields]
+        return self.readonly_fields
 
     def has_delete_permission(self, request, obj=None):
         return obj is None or not obj.transaction_set.exists()

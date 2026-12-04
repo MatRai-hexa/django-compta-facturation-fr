@@ -348,13 +348,56 @@ def post_credit_note(key: str, sale_key: str, date: date_type, reference: str, l
     sale = Transaction.objects.filter(source_key=sale_key).first()
     if sale is None:
         raise AccountingError(f"Vente {sale_key} introuvable : avoir impossible.")
+    existing = Transaction.objects.filter(source_key=key).first()
+    if existing:
+        return existing
+    if sale.reversals.exists():
+        raise AccountingError(f"La vente {sale_key} est déjà annulée par {sale.reversals.first().number or 'une écriture'} : "
+                              "pas de second avoir.")
     conf = AccountingSettings.get()
     lines = [Line(e.account, debit=e.credit, credit=e.debit, label=f"Avoir : {e.label}"[:200], vat_rate=e.vat_rate,
                   vat_base=e.vat_base, currency=e.currency, currency_amount=e.currency_amount,
                   auxiliary_code=e.auxiliary_code, auxiliary_label=e.auxiliary_label) for e in sale.entries.all()]
-    return post_entry("VT", date, label, lines, entry_type="refund", reference=reference, source_key=key, user=user,
-                      validate=conf.auto_validate if validate is None else validate,
-                      document_type=sale.document_type, document_id=sale.document_id)
+    lines = _credit_pending_vat(conf, sale, lines)
+    credit = post_entry("VT", date, label, lines, entry_type="refund", reference=reference, source_key=key, user=user,
+                        validate=conf.auto_validate if validate is None else validate,
+                        document_type=sale.document_type, document_id=sale.document_id)
+    if credit.reversal_of_id is None:  # lien vers la vente annulée (le même qu'une contre-passation)
+        Transaction.objects.filter(pk=credit.pk).update(reversal_of=sale)
+        credit.reversal_of = sale
+    return credit
+
+
+def _credit_pending_vat(conf, sale, lines):
+    """
+    Avoir d'une vente de prestations dont la TVA était exigible à l'encaissement : seule la TVA encore en attente
+    (4458) s'annule en 4458 ; la part déjà devenue exigible (encaissée) s'annule en TVA collectée (4457), sinon
+    4458 se retrouverait débiteur et la TVA collectée resterait due pour une vente annulée.
+    """
+    if conf.vat_on_debits or not sale.document_type:
+        return lines
+    pending = _pending_vat_account(conf)
+    remaining = defaultdict(lambda: ZERO)  # taux -> TVA encore en attente pour la pièce
+    for e in LedgerEntry.objects.filter(transaction__document_type=sale.document_type,
+                                        transaction__document_id=sale.document_id, account=pending):
+        remaining[e.vat_rate] += e.credit - e.debit
+    result = []
+    for line in lines:
+        if line.account.pk != pending.pk or not line.debit:
+            result.append(line)
+            continue
+        keep = min(line.debit, max(remaining[line.vat_rate], ZERO))
+        remaining[line.vat_rate] -= keep
+        released = line.debit - keep
+        base = line.vat_base or ZERO
+        if keep:
+            result.append(Line(line.account, debit=keep, label=line.label, vat_rate=line.vat_rate,
+                               vat_base=q(base * keep / line.debit) if base else None))
+        if released:
+            result.append(Line(_vat_account(line.vat_rate), debit=released, vat_rate=line.vat_rate,
+                               vat_base=q(base * released / line.debit) if base else None,
+                               label=f"Avoir : TVA exigible à l'encaissement {percent(line.vat_rate)} %"))
+    return result
 
 
 def post_refund(key: str, date: date_type, reference: str, label: str, amount: Decimal, method: str,

@@ -18,13 +18,18 @@ Réglages d'intégration, à définir dans le projet hôte (tous facultatifs) :
         # Plateformes agréées supplémentaires (classes héritant de invoicing.platforms.Platform) et leurs options.
         "PLATFORMS": ["monprojet.plateformes.MaPlateforme"],
         "PLATFORM_OPTIONS": {"ma-plateforme": {"api_key": "...", "url": "https://..."}},
+        # Taux de TVA admis sur une facture (chaînes ou décimaux) ; par défaut, les taux en vigueur en France.
+        "VAT_RATES": ["0", "0.20", "0.10", "0.055", "0.021"],
     }
 """
 from django.conf import settings
 from django.utils.module_loading import import_string
 
 DEFAULTS = {"BASE_TEMPLATE": "invoicing/standalone_base.html", "SELLER": None, "BRANDING": None,
-            "DOCUMENT_URL": None, "ON_ISSUED": [], "ON_RECEIVED_STATUS": [], "PLATFORMS": [], "PLATFORM_OPTIONS": {}}
+            "DOCUMENT_URL": None, "ON_ISSUED": [], "ON_RECEIVED_STATUS": [], "PLATFORMS": [], "PLATFORM_OPTIONS": {}, "VAT_RATES": None}
+
+# Taux de TVA français : métropole (20, 10, 5,5, 2,1), Corse (13, 0,9, 1,05), DOM (8,5, 2,1, 1,05), exonéré (0)
+FRENCH_VAT_RATES = ("0", "0.009", "0.0105", "0.021", "0.055", "0.085", "0.10", "0.13", "0.20")
 
 SELLER_FIELDS = ["name", "legal_form", "capital", "address", "postal_code", "city", "country", "siren", "siret",
                  "vat_number", "rcs", "email", "phone", "iban"]
@@ -37,6 +42,13 @@ def get(name):
 def _call(name, *args, default=None):
     path = get(name)
     return import_string(path)(*args) if path else default
+
+
+def vat_rates():
+    """Taux de TVA admis sur une facture : réglage du projet, sinon les taux français."""
+    from decimal import Decimal
+
+    return {Decimal(str(rate)).quantize(Decimal("0.0001")) for rate in (get("VAT_RATES") or FRENCH_VAT_RATES)}
 
 
 def base_template():

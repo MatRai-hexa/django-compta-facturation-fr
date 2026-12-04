@@ -7,6 +7,12 @@ class LineInline(admin.TabularInline):
     model = InvoiceLine
     extra = 0
     can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
     readonly_fields = [f.name for f in InvoiceLine._meta.fields]
 
 
@@ -22,6 +28,9 @@ class InvoiceAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+    def has_change_permission(self, request, obj=None):
+        return False  # consultation seule : une facture émise ne se modifie pas (avoir)
 
     def has_delete_permission(self, request, obj=None):
         return False

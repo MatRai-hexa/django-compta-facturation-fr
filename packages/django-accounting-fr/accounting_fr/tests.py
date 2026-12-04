@@ -1,4 +1,5 @@
 """Tests de l'app comptable, indépendants de tout projet hôte (seule l'API publique est utilisée)."""
+from unittest.mock import patch
 from datetime import date
 from decimal import Decimal
 import io
@@ -16,6 +17,18 @@ from .models import Account, AccountingSettings, FiscalPeriod, Journal, LedgerEn
 from .posting import (
     AccountingError, Line, close_period, generate_opening_entries, post_entry, reverse_entry, validate_entry,
 )
+
+
+def setUpModule():
+    """Les exercices de ces tests se clôturent « après leur fin » : date du jour reportée au-delà de 2026."""
+    global _closing_patch
+    _closing_patch = patch("accounting_fr.posting.closing_day", return_value=date(2100, 1, 1))
+    _closing_patch.start()
+
+
+def tearDownModule():
+    _closing_patch.stop()
+
 
 TODAY = timezone.localdate()
 CUSTOMER = api.Party("C001", "Dupont SARL")

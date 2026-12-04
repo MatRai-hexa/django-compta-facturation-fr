@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date as date_type
+from datetime import date as date_type, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 import logging
 
@@ -23,7 +23,7 @@ from .models import (
     ZERO, Account, AccountingSettings, AuditLog, EntrySequence, FiscalPeriod, Journal, LedgerEntry, Transaction,
 )
 
-from .seal import anchor, seal_period, seal_transaction
+from .seal import anchor, seal_period, seal_transaction, verify
 
 logger = logging.getLogger(__name__)
 CENT = Decimal("0.01")
@@ -67,8 +67,21 @@ def audit(user, action, obj=None, details=""):
 
 # === Exercices ===
 
+def today() -> date_type:
+    return timezone.localdate()
+
+
+def closing_day() -> date_type:
+    """Date du jour pour le contrôle de clôture (isolée pour les tests)."""
+    return timezone.localdate()
+
+
 def get_period(day: date_type, create: bool = True) -> FiscalPeriod:
-    """Exercice ouvert contenant `day` ; crée l'exercice civil s'il n'existe pas."""
+    """
+    Exercice ouvert contenant `day`. L'exercice civil n'est créé automatiquement que s'il prolonge sans trou le
+    dernier exercice existant ou, à la toute première écriture, s'il est proche de la date du jour (année
+    précédente, courante ou suivante) : une date saisie par erreur (2062) ne fabrique pas d'exercice.
+    """
     period = FiscalPeriod.objects.filter(date_start__lte=day, date_end__gte=day).first()
     if period is None:
         if not create:
@@ -76,6 +89,14 @@ def get_period(day: date_type, create: bool = True) -> FiscalPeriod:
         start, end = date_type(day.year, 1, 1), date_type(day.year, 12, 31)
         if FiscalPeriod.objects.filter(date_start__lte=end, date_end__gte=start).exists():
             raise AccountingError(f"Aucun exercice ne couvre le {day:%d/%m/%Y} (exercices non civils : à créer).")
+        last = FiscalPeriod.objects.order_by("-date_end").first()
+        if last is None:
+            allowed = abs(day.year - today().year) <= 1
+        else:
+            allowed = start == last.date_end + timedelta(days=1)
+        if not allowed:
+            raise AccountingError(f"Aucun exercice ne couvre le {day:%d/%m/%Y} : créez l'exercice "
+                                  "(Comptabilité › Exercices) avant d'y passer une écriture.")
         period = FiscalPeriod.objects.create(name=str(day.year), date_start=start, date_end=end)
     if period.is_closed:
         raise AccountingError(f"L'exercice {period.name} est clôturé : aucune écriture au {day:%d/%m/%Y}.")
@@ -208,6 +229,8 @@ def reverse_entry(txn: Transaction, day: date_type | None = None, user=None) -> 
     """Contre-passation d'une écriture validée (lignes inversées, validée immédiatement)."""
     if not txn.is_validated:
         raise AccountingError("Une écriture en brouillon se modifie ou se supprime : pas de contre-passation.")
+    if txn.reversals.exists() and not Transaction.objects.filter(source_key=f"reversal:{txn.pk}").exists():
+        raise AccountingError(f"{txn.number} est déjà annulée (avoir ou contre-passation) : pas de seconde annulation.")
     lines = [Line(e.account, debit=e.credit, credit=e.debit, label=f"Annulation {e.label}"[:200], vat_rate=e.vat_rate,
                   vat_base=e.vat_base, currency=e.currency, currency_amount=e.currency_amount, analytic=e.analytic,
                   auxiliary_code=e.auxiliary_code, auxiliary_label=e.auxiliary_label) for e in txn.entries.all()]
@@ -236,6 +259,16 @@ def close_period(period: FiscalPeriod, user=None) -> FiscalPeriod:
     period = FiscalPeriod.objects.select_for_update().get(pk=period.pk)
     if period.is_closed:
         raise AccountingError("Exercice déjà clôturé.")
+    if closing_day() < period.date_end:
+        raise AccountingError(f"L'exercice {period.name} se termine le {period.date_end:%d/%m/%Y} : "
+                              "il ne se clôture pas avant sa date de fin.")
+    earlier = FiscalPeriod.objects.filter(is_closed=False, date_end__lt=period.date_start).order_by("date_start").first()
+    if earlier:
+        raise AccountingError(f"L'exercice précédent ({earlier.name}) n'est pas clôturé : clôturez-le d'abord.")
+    chain = verify()
+    if not chain["ok"]:
+        raise AccountingError("La chaîne des empreintes présente des anomalies (Comptabilité › Intégrité) : "
+                              f"{chain['errors'][0]['message']} Clôture impossible tant qu'elles ne sont pas expliquées.")
     drafts = Transaction.objects.filter(fiscal_period=period, is_validated=False).count()
     if drafts:
         raise AccountingError(f"{drafts} écriture(s) en brouillon : à valider ou supprimer avant la clôture.")

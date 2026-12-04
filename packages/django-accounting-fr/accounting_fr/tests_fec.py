@@ -1,4 +1,5 @@
 """Contrôleur de FEC : détection des anomalies de structure."""
+from unittest.mock import patch
 from datetime import date
 from decimal import Decimal
 
@@ -11,6 +12,18 @@ from . import api, exports
 from .fec_check import COLUMNS, check_fec
 from .models import Account, FiscalPeriod, LedgerEntry, Transaction
 from .posting import Line, close_period, generate_opening_entries, post_entry
+
+
+def setUpModule():
+    """Les exercices de ces tests se clôturent « après leur fin » : date du jour reportée au-delà de 2026."""
+    global _closing_patch
+    _closing_patch = patch("accounting_fr.posting.closing_day", return_value=date(2100, 1, 1))
+    _closing_patch.start()
+
+
+def tearDownModule():
+    _closing_patch.stop()
+
 
 NAME = "123456789FEC20261231.txt"
 
@@ -141,6 +154,7 @@ class ExportPageCheckTest(TestCase):
         user = get_user_model().objects.create_user(username="c@x.fr", email="c@x.fr", password="x" * 12)
         user.user_permissions.add(*Permission.objects.filter(content_type__app_label="accounting"))
         self.client.force_login(user)
+        FiscalPeriod.objects.get_or_create(name="2024", defaults={"date_start": date(2024, 1, 1), "date_end": date(2024, 12, 31)})
         post_entry("OD", date(2024, 5, 1), "Test", [Line(acc("411000"), debit=Decimal("1")),
                                                      Line(acc("707000"), credit=Decimal("1"))], validate=True)
         with override_settings(ACCOUNTING={}):
