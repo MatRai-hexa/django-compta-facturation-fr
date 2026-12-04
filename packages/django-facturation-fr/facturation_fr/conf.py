@@ -13,6 +13,7 @@ Réglages d'intégration, à définir dans le projet hôte (tous facultatifs) :
         "DOCUMENT_URL": "monprojet.invoicing.document_url",
         # Appelés après chaque émission : f(invoice) (ex. comptabilisation, envoi par email).
         "ON_ISSUED": ["monprojet.invoicing.on_issued"],
+        "ON_PAYMENT": ["monprojet.invoicing.on_payment"],  # f(payment) après chaque règlement (ex. écriture de banque)
         # Appelés quand une facture fournisseur change de statut : f(incoming, code) (ex. écriture d'achat).
         "ON_RECEIVED_STATUS": ["monprojet.invoicing.on_received_status"],
         # Plateformes agréées supplémentaires (classes héritant de invoicing.platforms.Platform) et leurs options.
@@ -28,7 +29,7 @@ from django.conf import settings
 from django.utils.module_loading import import_string
 
 DEFAULTS = {"BASE_TEMPLATE": "invoicing/standalone_base.html", "SELLER": None, "BRANDING": None,
-            "DOCUMENT_URL": None, "ON_ISSUED": [], "ON_RECEIVED_STATUS": [], "PLATFORMS": [], "PLATFORM_OPTIONS": {}, "VAT_RATES": None,
+            "DOCUMENT_URL": None, "ON_ISSUED": [], "ON_PAYMENT": [], "ON_RECEIVED_STATUS": [], "PLATFORMS": [], "PLATFORM_OPTIONS": {}, "VAT_RATES": None,
             "ALLOW_SANDBOX": None}
 
 # Taux de TVA français : métropole (20, 10, 5,5, 2,1), Corse (13, 0,9, 1,05), DOM (8,5, 2,1, 1,05), exonéré (0)
@@ -94,6 +95,11 @@ def document_url(document_type, document_id):
 def on_issued(invoice):
     for path in get("ON_ISSUED"):
         import_string(path)(invoice)
+
+
+def on_payment(payment):
+    for path in get("ON_PAYMENT"):
+        import_string(path)(payment)
 
 
 def on_received_status(incoming, code):

@@ -138,7 +138,8 @@ class Invoice(models.Model):
     total_ttc = models.DecimalField("Total TTC", max_digits=12, decimal_places=2)
 
     payment_terms = models.CharField("Conditions de paiement", max_length=200, blank=True)
-    paid_at = models.DateField("Acquittée le", null=True, blank=True)
+    paid_at = models.DateField("Acquittée le (à l'émission)", null=True, blank=True,
+                               help_text="Facture émise déjà réglée. Les règlements (y compris partiels) sont dans InvoicePayment.")
     payment_method = models.CharField("Moyen de paiement", max_length=60, blank=True)
     credited_invoice = models.ForeignKey("self", verbose_name="Facture annulée", null=True, blank=True,
                                          on_delete=models.PROTECT, related_name="credit_notes")
@@ -196,6 +197,35 @@ class Invoice(models.Model):
         return result
 
     @property
+    def paid_amount(self) -> Decimal:
+        """Somme des règlements reçus (TTC, dans la devise de la facture)."""
+        if not self.pk:
+            return Decimal("0.00")
+        return sum((p.amount for p in self.payments.all()), Decimal("0.00"))
+
+    @property
+    def balance_due(self) -> Decimal:
+        return self.total_ttc - self.paid_amount
+
+    @property
+    def is_paid(self) -> bool:
+        """Réglée en totalité (une facture à 0 € n'est pas « acquittée »)."""
+        paid = self.paid_amount
+        return paid > 0 and paid >= self.total_ttc
+
+    @property
+    def settled_at(self):
+        """Date du règlement qui a soldé la facture, sinon None."""
+        if not self.is_paid:
+            return None
+        return max(p.date for p in self.payments.all())
+
+    @property
+    def last_payment_method(self) -> str:
+        payments = sorted(self.payments.all(), key=lambda p: (p.date, p.pk))
+        return (payments[-1].method if payments else "") or self.payment_method
+
+    @property
     def is_business(self):
         return bool(self.buyer_siren or self.buyer_vat_number)
 
@@ -207,6 +237,42 @@ class Invoice(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError("Une facture émise ne se supprime pas.")
+
+
+class InvoicePayment(models.Model):
+    """Règlement reçu (ou remboursé, pour un avoir) sur une facture : total ou partiel. Inaltérable, comme la facture."""
+
+    invoice = models.ForeignKey(Invoice, related_name="payments", on_delete=models.PROTECT)
+    key = models.CharField("Clé", max_length=140, unique=True, help_text="Identifiant de l'événement source (idempotence).")
+    date = models.DateField("Date du règlement")
+    amount = models.DecimalField("Montant TTC", max_digits=12, decimal_places=2,
+                                 help_text="Négatif : règlement annulé ou remboursé (le total reçu reste entre 0 et le total TTC).")
+    method = models.CharField("Moyen de paiement", max_length=60, blank=True)
+    reference = models.CharField("Référence", max_length=120, blank=True)
+    reported = models.BooleanField("Transmis à la plateforme (statut 212)", default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["date", "pk"]
+        verbose_name = "Règlement"
+        verbose_name_plural = "Règlements"
+
+    def __str__(self):
+        return f"{self.invoice.number} : {self.amount} le {self.date:%d/%m/%Y}"
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        if self.pk and (update_fields is None or set(update_fields) != {"reported"}):
+            raise ValidationError("Un règlement enregistré ne se modifie pas : enregistrer un règlement de sens contraire.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Un règlement enregistré ne se supprime pas.")
+
+
+@receiver(pre_delete, sender=InvoicePayment)
+def _protect_payment(sender, instance, **kwargs):
+    raise ValidationError("Un règlement enregistré ne se supprime pas.")
 
 
 class InvoiceLine(models.Model):

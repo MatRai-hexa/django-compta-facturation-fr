@@ -77,6 +77,18 @@ montant), ils deviennent la note de la ligne facturée qui les suit (BT-127), ou
 la dernière ligne. La déduction d'un acompte ajoute une ligne négative par ligne de l'acompte (même taux de
 TVA) et la référence de la facture d'acompte (BT-25).
 
+### Règlements partiels
+
+```python
+api.record_payment("order:42:p1", invoice, Decimal("60.00"), day, method="Virement", reference="VIR-1")
+invoice.paid_amount, invoice.balance_due, invoice.is_paid      # 60.00, solde, False
+```
+
+Un règlement est inaltérable (un montant négatif annule ou rembourse) et ne dépasse jamais le solde. Le PDF émis ne
+change pas : le **relevé de règlements** est un PDF établi à la demande (page de la facture). Chaque règlement donne un
+statut 212 et alimente l'e-reporting des encaissements, ventilé entre les taux de TVA au prorata des prestations.
+`INVOICING["ON_PAYMENT"]` désigne les fonctions appelées après chaque règlement (écriture de banque côté comptabilité).
+
 Une identité de vendeur incomplète (raison sociale, adresse, SIREN, n° de TVA si la facture
 comporte de la TVA) lève `api.InvoicingError` : rien n'est émis.
 

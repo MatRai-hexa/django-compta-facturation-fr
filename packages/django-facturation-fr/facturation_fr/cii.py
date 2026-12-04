@@ -187,7 +187,7 @@ def build_cii(invoice, settings) -> bytes:
     if vat_in_eur:
         _el(settlement, "ram:TaxCurrencyCode", "EUR")  # BT-6 : TVA aussi exprimée en euros
     _el(settlement, "ram:InvoiceCurrencyCode", invoice.currency)
-    if seller.get("iban") and not invoice.paid_at:
+    if seller.get("iban") and not invoice.is_paid:
         means = _el(settlement, "ram:SpecifiedTradeSettlementPaymentMeans")
         _el(means, "ram:TypeCode", "58")  # virement SEPA
         _el(_el(means, "ram:PayeePartyCreditorFinancialAccount"), "ram:IBANID", seller["iban"].replace(" ", ""))
@@ -211,7 +211,8 @@ def build_cii(invoice, settings) -> bytes:
         _el(charge, "ram:ActualAmount", _amount(allowance["amount"]))
         _el(charge, "ram:Reason", allowance["label"])
         _tax(charge, allowance["vat_rate"], invoice.zero_vat_category)
-    due = Decimal("0.00") if invoice.paid_at else invoice.total_ttc
+    paid = invoice.paid_amount
+    due = invoice.total_ttc - paid
     if due > 0:
         terms = _el(settlement, "ram:SpecifiedTradePaymentTerms")
         _el(terms, "ram:Description", invoice.payment_terms or "Paiement à réception")
@@ -226,8 +227,8 @@ def build_cii(invoice, settings) -> bytes:
     if vat_in_eur:
         _el(summation, "ram:TaxTotalAmount", _amount(invoice.total_vat_eur), currencyID="EUR")  # BT-111
     _el(summation, "ram:GrandTotalAmount", _amount(invoice.total_ttc))
-    if invoice.paid_at:
-        _el(summation, "ram:TotalPrepaidAmount", _amount(invoice.total_ttc))
+    if paid:
+        _el(summation, "ram:TotalPrepaidAmount", _amount(paid))
     _el(summation, "ram:DuePayableAmount", _amount(due))
     # BG-3 : facture annulée par l'avoir, ou factures d'acompte déduites de la facture finale
     preceding = [invoice.credited_invoice] if invoice.credited_invoice_id else []

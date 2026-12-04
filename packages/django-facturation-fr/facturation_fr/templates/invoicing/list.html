@@ -18,7 +18,7 @@
         <td>{{ i.buyer_name }}{% if i.is_business %} <span class="small text-muted">pro</span>{% endif %}</td>
         <td class="small">{{ i.buyer_reference }}</td>
         <td class="text-end">{% if i.is_credit_note %}-{% endif %}{{ i.total_ttc|floatformat:"2g" }} {{ i.currency }}</td>
-        <td class="small">{% if i.paid_at %}Acquittée{% elif i.is_credit_note %}—{% else %}À régler{% endif %}</td>
+        <td class="small">{% if i.is_paid %}Acquittée{% elif i.paid_amount %}Réglée en partie{% elif i.is_credit_note %}—{% else %}À régler{% endif %}</td>
         <td class="text-end"><a href="{% url 'invoicing:pdf' i.pk %}" target="_blank" rel="noopener">PDF</a></td>
       </tr>
     {% empty %}<tr><td colspan="7" class="text-muted">Aucune facture.</td></tr>{% endfor %}</tbody>

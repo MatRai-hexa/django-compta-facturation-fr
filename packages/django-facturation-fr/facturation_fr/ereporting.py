@@ -29,8 +29,8 @@ from django.utils import timezone
 from lxml import etree
 
 from . import conf
-from .amounts import CENT, ZERO, _distribute, rate_of
-from .models import EReport, Invoice, InvoicingSettings
+from .amounts import CENT, ZERO, _distribute, q, rate_of
+from .models import EReport, Invoice, InvoicePayment, InvoicingSettings
 
 XSD = Path(__file__).resolve().parent / "xsd" / "ereporting" / "ereporting.xsd"
 PROFILE = "urn.cpro.gouv.fr:1p0:ereporting"  # TT-29 (règle S1.12)
@@ -165,30 +165,43 @@ def transaction_rows(start: date, end: date):
 
 
 def payment_rows(start: date, end: date, settings=None):
-    """Lignes 10.2 (factures) et 10.4 (particuliers, par jour) : encaissements TTC des prestations de services."""
+    """
+    Lignes 10.2 (factures) et 10.4 (particuliers, par jour) : encaissements TTC des prestations de services.
+
+    Un règlement (total ou partiel) est ventilé entre les taux de TVA des prestations de la facture, au prorata de leur
+    TTC ; l'écart d'arrondi est porté par le taux le plus lourd. Un remboursement (avoir, règlement négatif) est négatif.
+    """
     settings = settings or InvoicingSettings.get()
     if settings.vat_on_debits:
         return [], []  # TVA exigible à la facturation : pas de données de paiement
-    rows, b2bi = [], []
+    by_invoice = defaultdict(lambda: ZERO)
+    b2bi, seen = [], set()
     totals = defaultdict(lambda: ZERO)
-    invoices = (Invoice.objects.filter(paid_at__gte=start, paid_at__lte=end)
-                .prefetch_related("lines").order_by("paid_at", "number"))
-    for invoice in invoices:
+    payments = (InvoicePayment.objects.filter(date__gte=start, date__lte=end).select_related("invoice")
+                .prefetch_related("invoice__lines").order_by("date", "invoice__number", "pk"))
+    for payment in payments:
+        invoice = payment.invoice
         where = scope(invoice)
         if where == "einvoice":
             continue  # statut 212 « Encaissée » du cycle de vie
         services = {rate: amounts["base"] + amounts["vat"]
                     for (nature, rate), amounts in nature_breakdown(invoice).items() if nature == "services"}
-        if not services:
+        if not services or not invoice.total_ttc:
             continue
         sign = -1 if invoice.is_credit_note else 1  # remboursement : encaissement négatif
-        if where == "b2bi":
+        ordered = sorted(services, reverse=True)
+        share = payment.amount * sum(services.values(), ZERO) / invoice.total_ttc  # part du règlement qui porte sur les services
+        amounts = dict(zip(ordered, _distribute(q(share), [services[r] for r in ordered])))
+        for rate, amount in amounts.items():
+            if where == "b2bi":
+                by_invoice[(invoice.number, payment.date.isoformat(), str(rate))] += sign * amount
+            else:
+                totals[(payment.date.isoformat(), str(rate))] += sign * amount
+        if where == "b2bi" and invoice.pk not in seen:
+            seen.add(invoice.pk)
             b2bi.append(invoice)
-            rows += [{"flow": "10.2", "invoice": invoice.number, "date": invoice.paid_at.isoformat(), "rate": str(rate),
-                      "amount": _money(sign * amount)} for rate, amount in sorted(services.items(), reverse=True)]
-            continue
-        for rate, amount in services.items():
-            totals[(invoice.paid_at.isoformat(), str(rate))] += sign * amount
+    rows = [{"flow": "10.2", "invoice": number, "date": day, "rate": rate, "amount": _money(amount)}
+            for (number, day, rate), amount in sorted(by_invoice.items(), key=lambda kv: (kv[0][1], kv[0][0], -Decimal(kv[0][2])))]
     rows += [{"flow": "10.4", "invoice": "", "date": day, "rate": rate, "amount": _money(amount)}
              for (day, rate), amount in sorted(totals.items())]
     return rows, b2bi
@@ -379,12 +392,16 @@ def _payments(root, report, invoices):
     for row in report.rows:
         (by_invoice[row["invoice"]] if row["flow"] == "10.2" else by_day[row["date"]]).append(row)
     for invoice in invoices:
-        element = _el(block, "Invoice")
-        _el(element, "InvoiceID", invoice.number)
-        _el(element, "IssueDate", _day(invoice.issue_date))
-        payment = _el(element, "Payment")
-        _el(payment, "Date", _day(invoice.paid_at))
-        _subtotals(payment, by_invoice[invoice.number])
+        by_date = defaultdict(list)
+        for row in by_invoice[invoice.number]:
+            by_date[row["date"]].append(row)
+        for day, day_rows in sorted(by_date.items()):  # le schéma admet un seul Payment par Invoice : un Invoice par date
+            element = _el(block, "Invoice")
+            _el(element, "InvoiceID", invoice.number)
+            _el(element, "IssueDate", _day(invoice.issue_date))
+            payment = _el(element, "Payment")
+            _el(payment, "Date", day.replace("-", ""))
+            _subtotals(payment, day_rows)
     for day, rows in by_day.items():
         payment = _el(_el(block, "Transactions"), "Payment")
         _el(payment, "Date", day.replace("-", ""))

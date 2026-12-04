@@ -26,7 +26,7 @@
         <td>{{ t.invoice.buyer_name }} <span class="small text-muted">{{ t.invoice.buyer_siren }}</span></td>
         <td class="text-end">{{ t.invoice.total_ttc|floatformat:"2g" }} {{ t.invoice.currency }}</td>
         <td>{% if t.status == 213 or t.status == 210 %}<span class="text-danger">{{ t.status_label }}</span>{% else %}{{ t.status_label }}{% endif %}{% if t.error %}<div class="small text-danger">{{ t.error }}</div>{% endif %}</td>
-        <td class="small">{% if t.payment_reported %}Transmis{% elif t.invoice.paid_at %}À transmettre{% else %}—{% endif %}</td>
+        <td class="small">{% if t.payment_reported %}Transmis{% elif t.invoice.paid_amount %}À transmettre{% else %}—{% endif %}</td>
         <td class="text-end">
           {% if not platform.automatic and perms.invoicing.add_invoice %}
             <form method="post" action="{% url 'invoicing:transmission_status' t.pk %}" class="d-flex gap-1 justify-content-end">{% csrf_token %}

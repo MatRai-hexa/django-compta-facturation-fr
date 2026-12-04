@@ -26,7 +26,7 @@ from django.utils import timezone
 
 from . import conf, i18n
 from .amounts import Allowance, Comment, Computed, Item, compute
-from .models import Invoice, InvoiceLine, InvoiceSequence, InvoicingSettings
+from .models import Invoice, InvoiceLine, InvoicePayment, InvoiceSequence, InvoicingSettings, Transmission
 
 logger = logging.getLogger(__name__)
 
@@ -286,6 +286,9 @@ def _store(key, buyer, amounts, *, prices_include_tax, issue_date, sale_date, du
                 for i, line in enumerate(amounts.lines, start=1)])
             if deposits:
                 invoice.deducted_deposits.set(deposits)
+            if paid_at:  # facture émise déjà réglée : règlement unique, avant l'édition du document
+                InvoicePayment.objects.create(invoice=invoice, key=f"{key}:payment", date=paid_at, amount=amounts.total_ttc,
+                                              method=payment_method[:60])
             _attach_pdf(invoice)
     except IntegrityError:
         existing = Invoice.objects.filter(key=key).first()
@@ -335,6 +338,36 @@ def _credit_locked(key, invoice, reason, issue_date, paid_at):
                   language=invoice.language, exchange_rate=invoice.tax_exchange_rate,
                   zero_vat_category=invoice.zero_vat_category, vat_exemption=invoice.vat_exemption,
                   comments=invoice.comments)
+
+
+def record_payment(key: str, invoice: Invoice, amount: Decimal, day: date_type, method: str = "", reference: str = "") -> InvoicePayment:
+    """
+    Enregistre un règlement total ou partiel (TTC, devise de la facture). Idempotent par `key`.
+
+    Le total reçu reste entre 0 et le total TTC : un règlement qui dépasserait le solde est refusé. Un montant négatif
+    annule ou rembourse un règlement (jamais de suppression). Pour un avoir, le règlement est un remboursement du client.
+    Le document émis ne change pas : l'état des règlements se lit sur `invoice.payments` et sur le relevé de règlements.
+    """
+    amount = Decimal(amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if not amount:
+        raise InvoicingError("Le montant d'un règlement n'est pas nul.")
+    if day is None:
+        raise InvoicingError("La date du règlement est obligatoire.")
+    with transaction.atomic():
+        existing = InvoicePayment.objects.filter(key=key).first()
+        if existing:
+            return existing
+        invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+        received = invoice.paid_amount + amount
+        if received < 0 or received > invoice.total_ttc:
+            raise InvoicingError(f"Règlement de {amount} refusé : déjà réglé {invoice.paid_amount} sur {invoice.total_ttc} "
+                                 f"(le total reçu doit rester entre 0 et le total de la facture).")
+        payment = InvoicePayment.objects.create(invoice=invoice, key=key, date=day, amount=amount, method=method[:60],
+                                                reference=reference[:120])
+        Transmission.objects.filter(invoice=invoice).update(payment_reported=False)  # un règlement reste à transmettre
+    transaction.on_commit(lambda: conf.on_payment(payment))
+    logger.info("Règlement %s sur %s (%s %s)", amount, invoice.number, invoice.paid_amount + amount, invoice.currency)
+    return payment
 
 
 def invoices_for(document_type: str, document_id) -> list[Invoice]:

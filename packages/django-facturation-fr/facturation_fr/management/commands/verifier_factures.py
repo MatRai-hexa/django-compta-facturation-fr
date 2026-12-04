@@ -19,6 +19,9 @@ def verify() -> list[str]:
             else:
                 if digest != invoice.pdf_sha256:
                     errors.append(f"{invoice.number} : PDF modifié depuis l'émission (empreinte différente).")
+        paid = invoice.paid_amount
+        if paid < 0 or paid > invoice.total_ttc:
+            errors.append(f"{invoice.number} : règlements de {paid} pour un total de {invoice.total_ttc}.")
         prefix, _, serial = invoice.number.rpartition("-")
         if not serial.isdigit():
             continue
@@ -37,7 +40,7 @@ def verify() -> list[str]:
 
 
 class Command(BaseCommand):
-    help = "Vérifie les factures émises (empreinte des PDF, numérotation continue et chronologique)."
+    help = "Vérifie les factures émises (empreinte des PDF, numérotation continue et chronologique, règlements)."
 
     def handle(self, *args, **options):
         errors = verify()

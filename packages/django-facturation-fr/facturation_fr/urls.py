@@ -9,6 +9,8 @@ urlpatterns = [
     path("parametres/", views.invoicing_settings, name="settings"),
     path("<int:pk>/", views.invoice_detail, name="detail"),
     path("<int:pk>/pdf/", views.invoice_pdf, name="pdf"),
+    path("<int:pk>/reglements/", views.invoice_payment, name="payment"),
+    path("<int:pk>/reglements/releve/", views.invoice_statement, name="statement"),
     path("<int:pk>/avoir/", views.invoice_credit, name="credit"),
     path("telecharger/<str:token>/", views.invoice_public_pdf, name="public_pdf"),
     # Facturation électronique

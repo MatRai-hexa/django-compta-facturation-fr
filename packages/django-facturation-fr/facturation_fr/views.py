@@ -1,11 +1,16 @@
+from datetime import date
+from decimal import Decimal, InvalidOperation
+import secrets
+
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.paginator import Paginator
 from django.db.models import Q
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.shortcuts import render as _render
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from . import api, conf
@@ -31,7 +36,7 @@ def _pdf_response(invoice, inline=True):
 
 @perm("view_invoice")
 def invoice_list(request):
-    qs = Invoice.objects.all()
+    qs = Invoice.objects.prefetch_related("payments")
     q = request.GET.get("q", "").strip()
     if q:
         qs = qs.filter(Q(number__icontains=q) | Q(buyer_name__icontains=q) | Q(buyer_email__icontains=q)
@@ -47,13 +52,45 @@ def invoice_list(request):
 def invoice_detail(request, pk):
     invoice = get_object_or_404(Invoice.objects.select_related("credited_invoice"), pk=pk)
     return render(request, "invoicing/detail.html", {
-        "invoice": invoice, "lines": invoice.lines.all(), "credit_notes": invoice.credit_notes.all(),
+        "invoice": invoice, "payments": invoice.payments.all(), "today": timezone.localdate(), "lines": invoice.lines.all(), "credit_notes": invoice.credit_notes.all(),
         "document_url": conf.document_url(invoice.document_type, invoice.document_id)})
 
 
 @perm("view_invoice")
 def invoice_pdf(request, pk):
     return _pdf_response(get_object_or_404(Invoice, pk=pk), inline=request.GET.get("download") != "1")
+
+
+@perm("view_invoice")
+def invoice_statement(request, pk):
+    """Relevé de règlements (PDF établi à la demande)."""
+    from .document import render_statement
+
+    invoice = get_object_or_404(Invoice, pk=pk)
+    return HttpResponse(render_statement(invoice), content_type="application/pdf",
+                        headers={"Content-Disposition": f'inline; filename="reglements-{invoice.number}.pdf"'})
+
+
+@require_POST
+@perm("add_invoicepayment")
+def invoice_payment(request, pk):
+    invoice = get_object_or_404(Invoice, pk=pk)
+    try:
+        amount = Decimal(request.POST.get("amount", "").replace(",", ".").strip())
+        day = date.fromisoformat(request.POST.get("date", "") or timezone.localdate().isoformat())
+    except (InvalidOperation, ValueError):
+        messages.error(request, "Montant ou date invalide.")
+        return redirect("invoicing:detail", pk=invoice.pk)
+    # clé propre à la saisie : un double clic (même jeton de formulaire) n'enregistre qu'un règlement
+    key = f"manual:{invoice.pk}:{request.POST.get('token') or secrets.token_hex(8)}"
+    try:
+        payment = api.record_payment(key, invoice, amount, day, method=request.POST.get("method", "").strip(),
+                                     reference=request.POST.get("reference", "").strip())
+    except api.InvoicingError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, f"Règlement de {payment.amount} € enregistré.")
+    return redirect("invoicing:detail", pk=invoice.pk)
 
 
 def invoice_public_pdf(request, token):

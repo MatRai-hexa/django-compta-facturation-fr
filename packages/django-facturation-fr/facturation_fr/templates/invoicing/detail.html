@@ -38,7 +38,25 @@
     </div>
     <div class="glass-card mb-3 small">
       <h2 class="h6">Paiement</h2>
-      {% if invoice.paid_at %}Acquittée le {{ invoice.paid_at|date:"d/m/Y" }}{% if invoice.payment_method %} ({{ invoice.payment_method }}){% endif %}{% else %}{{ invoice.payment_terms|default:"À régler" }}{% endif %}
+      {% if invoice.is_paid %}Acquittée le {{ invoice.settled_at|date:"d/m/Y" }}{% if invoice.last_payment_method %} ({{ invoice.last_payment_method }}){% endif %}{% elif invoice.paid_amount %}Réglé {{ invoice.paid_amount|floatformat:"2g" }} sur {{ invoice.total_ttc|floatformat:"2g" }} {{ invoice.currency }} · reste {{ invoice.balance_due|floatformat:"2g" }}{% else %}{{ invoice.payment_terms|default:"À régler" }}{% endif %}
+      {% if payments %}
+        <table class="table table-sm mt-2 mb-1"><tbody>
+          {% for p in payments %}<tr><td>{{ p.date|date:"d/m/Y" }}</td><td class="text-end">{{ p.amount|floatformat:"2g" }}</td><td>{{ p.method }}</td><td class="text-muted">{{ p.reference }}</td></tr>{% endfor %}
+        </tbody></table>
+        <a href="{% url 'invoicing:statement' invoice.pk %}" target="_blank" rel="noopener">Relevé de règlements (PDF)</a>
+      {% endif %}
+      {% if invoice.balance_due > 0 and perms.invoicing.add_invoicepayment %}
+        <form method="post" action="{% url 'invoicing:payment' invoice.pk %}" class="mt-2">{% csrf_token %}
+          <input type="hidden" name="token" value="{{ invoice.pk }}-{{ payments|length }}">
+          <div class="row g-1">
+            <div class="col-5"><input type="text" name="amount" class="form-control form-control-sm" placeholder="Montant" value="{{ invoice.balance_due }}" required></div>
+            <div class="col-7"><input type="date" name="date" class="form-control form-control-sm" value="{{ today|date:'Y-m-d' }}"></div>
+            <div class="col-6"><input type="text" name="method" class="form-control form-control-sm" placeholder="Moyen" maxlength="60"></div>
+            <div class="col-6"><input type="text" name="reference" class="form-control form-control-sm" placeholder="Référence" maxlength="120"></div>
+          </div>
+          <button class="btn btn-sm btn-outline-primary mt-2">Enregistrer un règlement</button>
+        </form>
+      {% endif %}
     </div>
     <div class="glass-card small">
       <h2 class="h6">Archivage</h2>

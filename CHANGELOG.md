@@ -43,8 +43,25 @@ Audit du 04/12/2026 ; chaque défaut a été reproduit avant correction et est c
 - django-facturation-fr : **plateforme simulée réservée au développement** : proposée seulement si `DEBUG`, ou si
   `INVOICING["ALLOW_SANDBOX"]` vaut `True`. Une installation qui l'avait choisie retombe sur le dépôt manuel.
 
-**Reste à traiter** (audit) : contrôle schematron EN 16931 (moteur XSLT 2 / Java, non embarquable) ; paiements partiels
-des factures (suppose un modèle de règlements : PDF, XML, statut 212 et e-reporting à revoir).
+- django-facturation-fr : **règlements partiels** (`InvoicePayment`, migration 0006) — `api.record_payment(key, facture,
+  montant, date, method, reference)` enregistre un règlement total ou partiel, idempotent par clé, borné au solde ;
+  un montant négatif annule ou rembourse (jamais de suppression). Les règlements sont inaltérables ; `paid_amount`,
+  `balance_due`, `is_paid` et `settled_at` s'en déduisent. La migration transforme chaque facture déjà « acquittée »
+  en un règlement unique.
+  - Le PDF Factur-X émis ne change pas (empreinte et archivage intacts) ; un **relevé de règlements** (PDF) est établi
+    à la demande depuis la page de la facture, qui permet aussi d'enregistrer un règlement (permission
+    `invoicing.add_invoicepayment`).
+  - XML : `TotalPrepaidAmount` = règlements, `DuePayableAmount` = solde ; conditions de paiement et IBAN tant qu'il
+    reste un solde.
+  - Plateforme agréée : un statut 212 « Encaissée » par règlement (montant, date, reste dû).
+  - E-reporting : encaissements calculés par règlement, ventilés entre les taux de TVA des prestations au prorata de
+    leur TTC (écart d'arrondi sur le taux le plus lourd) ; un bloc `Invoice` par date de règlement (le schéma n'admet
+    qu'un `Payment` par `Invoice`).
+  - Réglage `INVOICING["ON_PAYMENT"]` : fonction appelée après chaque règlement (le projet hôte y passe son écriture
+    de banque, `accounting_fr.api.post_payment`) ; `verifier_factures` contrôle que les règlements restent entre 0 et
+    le total.
+
+**Reste à traiter** (audit) : contrôle schematron EN 16931 (moteur XSLT 2 / Java, non embarquable).
 
 ## 0.4.0
 

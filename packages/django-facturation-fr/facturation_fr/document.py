@@ -111,7 +111,7 @@ def render_pdf(invoice, settings: InvoicingSettings) -> bytes:
     dates = [f"{f('date')}{sep}{f.day(invoice.issue_date)}"]
     if invoice.sale_date and invoice.sale_date != invoice.issue_date:
         dates.append(f"{f('sale_date')}{sep}{f.day(invoice.sale_date)}")
-    if invoice.due_date and not invoice.paid_at:
+    if invoice.due_date and not invoice.is_paid:
         dates.append(f"{f('due_date')}{sep}{f.day(invoice.due_date)}")
     if invoice.buyer_reference:
         dates.append(f"{f('reference')}{sep}{invoice.buyer_reference}")
@@ -166,9 +166,9 @@ def render_pdf(invoice, settings: InvoicingSettings) -> bytes:
     totals = [[_p(f("total_ht"), s["base"]), _p(f.money(invoice.total_ht), s["right"])],
               [_p(f("total_vat"), s["base"]), _p(f.money(invoice.total_vat), s["right"])],
               [_p(f("total_ttc"), s["bold"]), _p(f.money(invoice.total_ttc), s["bold_right"])]]
-    if invoice.paid_at:
-        totals.append([_p(f("already_paid"), s["base"]), _p(f.money(-invoice.total_ttc), s["right"])])
-        totals.append([_p(f("to_pay"), s["bold"]), _p(f.money(0), s["bold_right"])])
+    if invoice.paid_amount:
+        totals.append([_p(f("already_paid"), s["base"]), _p(f.money(-invoice.paid_amount), s["right"])])
+        totals.append([_p(f("to_pay"), s["bold"]), _p(f.money(invoice.balance_due), s["bold_right"])])
     vat_table = Table(vat_rows, colWidths=[20 * mm, 28 * mm, 24 * mm])
     vat_table.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), FONT), ("LINEBELOW", (0, 0), (-1, 0), 0.5, colors.HexColor("#9ca3af")),
                                    ("LEFTPADDING", (0, 0), (-1, -1), 2)]))
@@ -187,8 +187,9 @@ def render_pdf(invoice, settings: InvoicingSettings) -> bytes:
     if deposits:
         mentions.append(f("deposits_deducted", numbers=", ".join(
             f"{d.number} ({f.day(d.issue_date)}, {f.money(d.total_ttc)})" for d in deposits)))
-    if invoice.paid_at:
-        mentions.append(f("paid_on", date=f.day(invoice.paid_at)) + (f" ({invoice.payment_method})." if invoice.payment_method else "."))
+    if invoice.is_paid:
+        method = invoice.last_payment_method
+        mentions.append(f("paid_on", date=f.day(invoice.settled_at)) + (f" ({method})." if method else "."))
     elif not invoice.is_credit_note:
         mentions.append(invoice.payment_terms or f("pay_on_receipt"))
         if seller.get("iban"):
@@ -234,6 +235,43 @@ def render_pdf(invoice, settings: InvoicingSettings) -> bytes:
         canvas.restoreState()
 
     doc.build(story, onFirstPage=page_footer, onLaterPages=page_footer)
+    return buffer.getvalue()
+
+
+def render_statement(invoice, today=None) -> bytes:
+    """
+    Relevé de règlements d'une facture, établi à la demande (PDF simple, non archivé) : la facture émise et son
+    PDF Factur-X restent inchangés ; le relevé en donne l'état à la date de son édition.
+    """
+    from django.utils import timezone
+
+    _register_fonts()
+    color = conf.branding().get("color") or "#1f2937"
+    s = _styles(color)
+    f = _Format(invoice)
+    seller = invoice.seller
+    buffer = io.BytesIO()
+    title = f"{f('statement')} - {invoice.number}"
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm,
+                            bottomMargin=18 * mm, title=title, author=seller.get("name", ""), subject=title,
+                            creator="django-facturation-fr", initialFontName=FONT, initialFontSize=9)
+    day = today or timezone.localdate()
+    story = [_p(seller.get("name", ""), s["bold"]), Spacer(1, 4 * mm), _p(title, s["title"]), Spacer(1, 2 * mm),
+             _p(f("statement_of", number=invoice.number, date=f.day(invoice.issue_date), total=f.money(invoice.total_ttc)), s["base"]),
+             _p(invoice.buyer_name, s["base"]), Spacer(1, 6 * mm)]
+    rows = [[_p(f(key), s["bold"]) for key in ("payment_date", "payment_amount", "payment_method", "payment_reference")]]
+    for payment in invoice.payments.all():
+        rows.append([_p(f.day(payment.date), s["base"]), _p(f.money(payment.amount), s["right"]),
+                     _p(payment.method, s["base"]), _p(payment.reference, s["base"])])
+    table = Table(rows, colWidths=[28 * mm, 34 * mm, 55 * mm, 57 * mm])
+    table.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), FONT), ("LINEBELOW", (0, 0), (-1, 0), 0.5, colors.HexColor("#9ca3af")),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 2)]))
+    totals = Table([[_p(f("already_paid"), s["base"]), _p(f.money(invoice.paid_amount), s["right"])],
+                    [_p(f("balance_remaining"), s["bold"]), _p(f.money(invoice.balance_due), s["bold_right"])]],
+                   colWidths=[40 * mm, 34 * mm], hAlign="RIGHT")
+    totals.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), FONT), ("LINEABOVE", (0, 1), (-1, 1), 0.8, colors.HexColor(color))]))
+    story += [table, Spacer(1, 5 * mm), totals, Spacer(1, 8 * mm), _p(f("statement_note", date=f.day(day)), s["small"])]
+    doc.build(story)
     return buffer.getvalue()
 
 

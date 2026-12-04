@@ -95,16 +95,26 @@ def _who(user):
 
 
 def report_payment(transmission, platform=None, user=None):
-    """Statut 212 « Encaissée » : montant et date du paiement de la facture."""
+    """Statut 212 « Encaissée » : un par règlement non encore transmis (montant et date du règlement)."""
     invoice = transmission.invoice
-    if transmission.payment_reported or not invoice.paid_at or transmission.status in (lifecycle.REFUSED, lifecycle.REJECTED):
+    if transmission.status in (lifecycle.REFUSED, lifecycle.REJECTED):
+        return False
+    pending = list(invoice.payments.filter(reported=False).order_by("date", "pk"))
+    if not pending:
         return False
     platform = platform or platforms.current()
-    platform.send_payment(invoice, invoice.total_ttc, invoice.paid_at)
+    received = invoice.paid_amount - sum((p.amount for p in pending), Decimal("0"))
+    for payment in pending:
+        platform.send_payment(invoice, payment.amount, payment.date)
+        payment.reported = True
+        payment.save(update_fields=["reported"])
+        received += payment.amount
+        rest = invoice.total_ttc - received
+        _event(lifecycle.CASHED, f"{payment.amount} € encaissés le {payment.date:%d/%m/%Y}"
+               + (f", reste {rest} €" if rest else ", facture soldée"), _who(user) if user else "boutique",
+               sent=platform.automatic, transmission=transmission)
     transmission.payment_reported = True
     transmission.save(update_fields=["payment_reported", "updated_at"])
-    _event(lifecycle.CASHED, f"{invoice.total_ttc} € encaissés le {invoice.paid_at:%d/%m/%Y}", _who(user) if user else "boutique",
-           sent=platform.automatic, transmission=transmission)
     return True
 
 
@@ -277,7 +287,7 @@ def sync(today: date | None = None) -> dict:
     for invoice in pending_invoices():  # après les statuts : un dépôt n'avance qu'à la synchronisation suivante
         if transmit(invoice, platform).status == lifecycle.DEPOSITED:
             summary["deposited"] += 1
-    for transmission in Transmission.objects.filter(payment_reported=False, invoice__paid_at__isnull=False) \
+    for transmission in Transmission.objects.filter(invoice__payments__reported=False).distinct() \
             .exclude(status__isnull=True).exclude(status__in=[lifecycle.REFUSED, lifecycle.REJECTED]).select_related("invoice"):
         summary["payments"] += report_payment(transmission, platform)
     summary["ereports"] = sync_ereports(platform, today or timezone.localdate())
