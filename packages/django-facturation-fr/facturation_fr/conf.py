@@ -20,13 +20,16 @@ Réglages d'intégration, à définir dans le projet hôte (tous facultatifs) :
         "PLATFORM_OPTIONS": {"ma-plateforme": {"api_key": "...", "url": "https://..."}},
         # Taux de TVA admis sur une facture (chaînes ou décimaux) ; par défaut, les taux en vigueur en France.
         "VAT_RATES": ["0", "0.20", "0.10", "0.055", "0.021"],
+        # Plateforme simulée : proposée seulement si settings.DEBUG, sauf réglage explicite (True/False).
+        "ALLOW_SANDBOX": False,
     }
 """
 from django.conf import settings
 from django.utils.module_loading import import_string
 
 DEFAULTS = {"BASE_TEMPLATE": "invoicing/standalone_base.html", "SELLER": None, "BRANDING": None,
-            "DOCUMENT_URL": None, "ON_ISSUED": [], "ON_RECEIVED_STATUS": [], "PLATFORMS": [], "PLATFORM_OPTIONS": {}, "VAT_RATES": None}
+            "DOCUMENT_URL": None, "ON_ISSUED": [], "ON_RECEIVED_STATUS": [], "PLATFORMS": [], "PLATFORM_OPTIONS": {}, "VAT_RATES": None,
+            "ALLOW_SANDBOX": None}
 
 # Taux de TVA français : métropole (20, 10, 5,5, 2,1), Corse (13, 0,9, 1,05), DOM (8,5, 2,1, 1,05), exonéré (0)
 FRENCH_VAT_RATES = ("0", "0.009", "0.0105", "0.021", "0.055", "0.085", "0.10", "0.13", "0.20")
@@ -42,6 +45,12 @@ def get(name):
 def _call(name, *args, default=None):
     path = get(name)
     return import_string(path)(*args) if path else default
+
+
+def sandbox_allowed() -> bool:
+    """La plateforme simulée ne transmet rien : interdite en production (DEBUG désactivé) sauf réglage explicite."""
+    allowed = get("ALLOW_SANDBOX")
+    return settings.DEBUG if allowed is None else bool(allowed)
 
 
 def vat_rates():

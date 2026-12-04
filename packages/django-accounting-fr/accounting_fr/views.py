@@ -43,8 +43,11 @@ def perm(codename):
     return decorator
 
 
-def _period_filter(request):
-    form = PeriodFilterForm(request.GET or None)
+def _period_filter(request, validated_by_default=False):
+    """Filtre de période. `validated_by_default` : sans formulaire soumis (ni dates), seules les écritures validées."""
+    submitted = "start" in request.GET or "end" in request.GET
+    data = request.GET if submitted or not validated_by_default else {**request.GET.dict(), "validated_only": "on"}
+    form = PeriodFilterForm(data or None)
     start, end = form.range()
     validated_only = form.is_valid() and form.cleaned_data.get("validated_only")
     return form, start, end, bool(validated_only)
@@ -312,7 +315,8 @@ def annual_accounts(request):
 
 @perm("view_reports")
 def vat_report(request):
-    form, start, end, validated_only = _period_filter(request)
+    # La déclaration de TVA (CA3) ne repose que sur des écritures validées, donc scellées : brouillons exclus par défaut
+    form, start, end, validated_only = _period_filter(request, validated_by_default=True)
     if request.method == "POST":
         if not (request.user.has_perm("accounting.add_transaction") and request.user.has_perm("accounting.validate_transaction")):
             return HttpResponse(status=403)

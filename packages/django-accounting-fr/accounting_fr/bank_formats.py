@@ -18,6 +18,9 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree
 
+from defusedxml import DefusedXmlException
+from defusedxml import ElementTree as SafeElementTree
+
 CENT = Decimal("0.01")
 
 
@@ -253,11 +256,10 @@ def _xml_text(node, path):
 
 
 def parse_camt(raw: bytes) -> Statement:
-    head = raw[:2000].upper()
-    if b"<!DOCTYPE" in head or b"<!ENTITY" in raw.upper():
-        raise StatementError("Fichier XML refusé (déclarations DOCTYPE ou ENTITY).")
-    try:
-        root = ElementTree.fromstring(raw)
+    try:  # defusedxml : refuse DOCTYPE et entités, quel que soit l'encodage (UTF-8, UTF-16...)
+        root = SafeElementTree.fromstring(raw, forbid_dtd=True)
+    except DefusedXmlException as exc:
+        raise StatementError("Fichier XML refusé (déclarations DOCTYPE ou ENTITY).") from exc
     except ElementTree.ParseError as exc:
         raise StatementError(f"XML illisible : {exc}") from exc
     statement = Statement("camt053")

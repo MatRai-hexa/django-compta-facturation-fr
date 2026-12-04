@@ -147,6 +147,11 @@ class FormatsTest(SimpleTestCase):
         with self.assertRaises(bank_formats.StatementError):
             bank_formats.parse_camt(evil)
 
+    def test_camt_refuses_entities_in_utf16(self):
+        evil = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE d [<!ENTITY x "boom">]><Document>&x;</Document>'
+        with self.assertRaises(bank_formats.StatementError):
+            bank_formats.parse_camt(evil.encode("utf-16"))
+
     def test_cfonb120(self):
         raw = "\r\n".join([
             cfonb_record("01", "010126", amount="0000000010000{"),

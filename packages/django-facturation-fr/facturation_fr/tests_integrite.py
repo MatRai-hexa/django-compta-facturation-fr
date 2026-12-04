@@ -163,3 +163,16 @@ class ValidationAtIssueTest(TestCase):
             self.issue("b")
         configure_seller(seller_legal_form="EI", seller_capital="", seller_rcs="")
         self.assertTrue(self.issue("c").number)
+
+
+class SandboxGateTest(TestCase):
+    def test_sandbox_is_offered_only_in_debug_or_when_allowed(self):
+        from .platforms import registry
+
+        with override_settings(INVOICING={}, DEBUG=False):
+            self.assertNotIn("sandbox", registry())
+            self.assertIn("manual", registry())
+        with override_settings(INVOICING={}, DEBUG=True):
+            self.assertIn("sandbox", registry())
+        with override_settings(INVOICING={"ALLOW_SANDBOX": True}, DEBUG=False):
+            self.assertIn("sandbox", registry())

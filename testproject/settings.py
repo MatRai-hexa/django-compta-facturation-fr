@@ -54,3 +54,4 @@ STATIC_URL = "static/"
 MEDIA_ROOT = Path(tempfile.gettempdir()) / "compta-facturation-media"
 LOGIN_URL = "/admin/login/"
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+INVOICING = {"ALLOW_SANDBOX": True}  # les tests utilisent la plateforme simulée

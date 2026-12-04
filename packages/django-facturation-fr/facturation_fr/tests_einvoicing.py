@@ -31,7 +31,7 @@ def use_platform(code):
     InvoicingSettings.objects.filter(pk=1).update(platform=code)
 
 
-@override_settings(MEDIA_ROOT=MEDIA, INVOICING={})
+@override_settings(MEDIA_ROOT=MEDIA, INVOICING={"ALLOW_SANDBOX": True})
 class OutgoingTest(TestCase):
     def setUp(self):
         configure_seller()
@@ -83,7 +83,7 @@ class OutgoingTest(TestCase):
                          (lifecycle.DEPOSITED, "PA-123", True))
 
 
-@override_settings(MEDIA_ROOT=MEDIA, INVOICING={"ON_RECEIVED_STATUS": ["facturation_fr.tests_einvoicing.record_hook"]})
+@override_settings(MEDIA_ROOT=MEDIA, INVOICING={"ALLOW_SANDBOX": True, "ON_RECEIVED_STATUS": ["facturation_fr.tests_einvoicing.record_hook"]})
 class IncomingTest(TestCase):
     def setUp(self):
         RECEIVED.clear()
@@ -158,7 +158,7 @@ def xml_of(report):
     return etree.fromstring(report.xml.encode())
 
 
-@override_settings(MEDIA_ROOT=MEDIA, INVOICING={})
+@override_settings(MEDIA_ROOT=MEDIA, INVOICING={"ALLOW_SANDBOX": True})
 class EReportingTest(TestCase):
     def setUp(self):
         configure_seller(vat_exemption="Exonération de TVA (opération hors UE ou intracommunautaire)")
@@ -308,7 +308,7 @@ class EReportingTest(TestCase):
         self.assertIn("Période en cours", report.error)
 
 
-@override_settings(MEDIA_ROOT=MEDIA, INVOICING={})
+@override_settings(MEDIA_ROOT=MEDIA, INVOICING={"ALLOW_SANDBOX": True})
 class PagesTest(TestCase):
     def setUp(self):
         configure_seller(seller_name="Fournisseur SAS", seller_siret="73282932000074")

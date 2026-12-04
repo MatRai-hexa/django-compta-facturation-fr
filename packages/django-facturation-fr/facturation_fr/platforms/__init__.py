@@ -10,7 +10,8 @@ BUILTIN = [ManualPlatform, SandboxPlatform]
 
 
 def registry():
-    classes = list(BUILTIN) + [import_string(path) for path in conf.get("PLATFORMS")]
+    classes = [cls for cls in BUILTIN if cls is not SandboxPlatform or conf.sandbox_allowed()]
+    classes += [import_string(path) for path in conf.get("PLATFORMS")]
     return {cls.code: cls for cls in classes}
 
 

@@ -4,7 +4,9 @@ from decimal import Decimal as D
 from unittest.mock import patch
 
 from django.contrib import admin
+from django.contrib.auth import get_user_model
 from django.test import RequestFactory, TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from . import api, seal
@@ -185,3 +187,44 @@ class CreditNoteOnReceiptsVatTest(TestCase):
         self.pay("inv:1:refund", "120.00", refund=True)
         for code in ("445800", "445711", "411000"):
             self.assertEqual(self.balance(code), D("0.00"), code)
+
+
+class Ca3DefaultTest(TestCase):
+    def setUp(self):
+        FiscalPeriod.objects.create(name="2026", date_start=date(2026, 1, 1), date_end=date(2026, 12, 31))
+        api.post_sale("draft", date(2026, 3, 5), "F1", "Brouillon", api.Party("C1", "Client"), [api.SaleLine(D("120.00"))],
+                      validate=False)
+        from .tests import accountant
+        self.client.force_login(accountant())
+
+    def collected(self, query):
+        response = self.client.get(reverse("accounting:vat_report") + query)
+        return response.context["vat"]["collected"]
+
+    def test_drafts_are_excluded_unless_the_form_is_submitted_without_the_box(self):
+        self.assertEqual(self.collected(""), D("0.00"))
+        self.assertEqual(self.collected("?start=2026-03-01&end=2026-03-31&validated_only=on"), D("0.00"))
+        self.assertEqual(self.collected("?start=2026-03-01&end=2026-03-31"), D("20.00"))
+
+
+class SettingsAuditTest(TestCase):
+    def test_changes_are_logged_field_by_field(self):
+        from types import SimpleNamespace
+
+        from .admin import VATRateAdmin
+        from .models import AuditLog, VATRate
+
+        rate = VATRate.objects.get(rate=D("0.2000"))
+        model_admin = VATRateAdmin(VATRate, admin.site)
+        user = get_user_model().objects.create_superuser("root", "root@example.com", "x" * 12)
+        request = RequestFactory().post("/")
+        request.user = user
+        rate.label = "TVA normale"
+        form = SimpleNamespace(changed_data=["label"], initial={"label": "TVA 20 %"}, cleaned_data={"label": "TVA normale"})
+        model_admin.save_model(request, rate, form, change=True)
+        log = AuditLog.objects.get(action="settings_changed")
+        self.assertEqual((log.user, log.model_name), (user, "VATRate"))
+        self.assertIn("'TVA 20 %' → 'TVA normale'", log.details)
+        pk = rate.pk
+        model_admin.delete_model(request, rate)
+        self.assertTrue(AuditLog.objects.filter(action="settings_deleted", object_id=pk).exists())

@@ -5,11 +5,33 @@ from django.urls import reverse
 from .models import (
     Account, AccountingSettings, AnalyticSection, AuditLog, FiscalPeriod, FixedAsset, Journal, LedgerEntry, PaymentAccount, Transaction, VATRate,
 )
-from .posting import AccountingError, reverse_entry, validate_entry
+from .posting import AccountingError, audit, reverse_entry, validate_entry
+
+
+class AuditedAdmin(admin.ModelAdmin):
+    """Paramétrage comptable : chaque création, modification (champ par champ) et suppression est tracée au journal d'audit."""
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if not change:
+            audit(request.user, "settings_created", obj, str(obj))
+        elif form.changed_data:
+            changes = "; ".join(f"{name}: {form.initial.get(name)!r} → {form.cleaned_data.get(name)!r}"
+                                for name in form.changed_data)
+            audit(request.user, "settings_changed", obj, f"{obj} — {changes}")
+
+    def delete_model(self, request, obj):
+        audit(request.user, "settings_deleted", obj, str(obj))
+        super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        for obj in queryset:
+            audit(request.user, "settings_deleted", obj, str(obj))
+        super().delete_queryset(request, queryset)
 
 
 @admin.register(Account)
-class AccountAdmin(admin.ModelAdmin):
+class AccountAdmin(AuditedAdmin):
     list_display = ["code", "name", "account_type", "is_active"]
     list_filter = ["account_type", "is_active"]
     search_fields = ["code", "name"]
@@ -17,24 +39,24 @@ class AccountAdmin(admin.ModelAdmin):
 
 
 @admin.register(Journal)
-class JournalAdmin(admin.ModelAdmin):
+class JournalAdmin(AuditedAdmin):
     list_display = ["code", "label", "kind", "account"]
     autocomplete_fields = ["account"]
 
 
 @admin.register(VATRate)
-class VATRateAdmin(admin.ModelAdmin):
+class VATRateAdmin(AuditedAdmin):
     list_display = ["label", "rate", "collected_account", "is_active"]
     autocomplete_fields = ["collected_account"]
 
 
 @admin.register(PaymentAccount)
-class PaymentAccountAdmin(admin.ModelAdmin):
+class PaymentAccountAdmin(AuditedAdmin):
     list_display = ["method", "label", "journal"]
 
 
 @admin.register(FiscalPeriod)
-class FiscalPeriodAdmin(admin.ModelAdmin):
+class FiscalPeriodAdmin(AuditedAdmin):
     list_display = ["name", "date_start", "date_end", "is_closed", "closed_at"]
     readonly_fields = ["is_closed", "closed_at", "closed_by", "closing_index", "closing_seal"]
 
@@ -137,7 +159,7 @@ class TransactionAdmin(admin.ModelAdmin):
 
 
 @admin.register(AccountingSettings)
-class AccountingSettingsAdmin(admin.ModelAdmin):
+class AccountingSettingsAdmin(AuditedAdmin):
     autocomplete_fields = ["customer_account", "sales_account", "shipping_account", "bank_account",
                            "fees_account", "profit_account", "loss_account"]
 

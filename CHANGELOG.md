@@ -1,6 +1,6 @@
 # Journal des versions
 
-## Non publié — corrections de l'audit (points 1 à 7)
+## Non publié — corrections de l'audit (points 1 à 7 et suites)
 
 Audit du 04/12/2026 ; chaque défaut a été reproduit avant correction et est couvert par un test
 (`accounting_fr/tests_audit.py`, `facturation_fr/tests_integrite.py`).
@@ -33,8 +33,18 @@ Audit du 04/12/2026 ; chaque défaut a été reproduit avant correction et est c
   entrepreneur individuel), capital et RCS pour une société. Les avoirs ne sont pas soumis aux contrôles de taux,
   d'exonération et d'échéance (ils reprennent la facture annulée).
 
-**Reste à traiter** (audit) : schematron EN 16931 ; plateforme simulée interdite hors `DEBUG` ; `defusedxml` pour le
-CAMT ; audit des paramètres ; paiements partiels ; CA3 sur écritures validées par défaut.
+- django-accounting-fr : **CAMT.053 lu avec `defusedxml`** (nouvelle dépendance) : DOCTYPE et entités refusés quel que
+  soit l'encodage (le contrôle précédent laissait passer un fichier UTF-16).
+- **Paramétrage audité** : création, modification (champ par champ, ancienne → nouvelle valeur) et suppression des
+  comptes, journaux, taux de TVA, moyens de paiement, exercices et réglages comptables, depuis l'admin, sont tracées
+  dans le journal d'audit (`settings_created`, `settings_changed`, `settings_deleted`).
+- **CA3** : la page TVA n'affiche par défaut que les écritures validées (donc scellées) ; décocher la case, formulaire
+  soumis, inclut les brouillons.
+- django-facturation-fr : **plateforme simulée réservée au développement** : proposée seulement si `DEBUG`, ou si
+  `INVOICING["ALLOW_SANDBOX"]` vaut `True`. Une installation qui l'avait choisie retombe sur le dépôt manuel.
+
+**Reste à traiter** (audit) : contrôle schematron EN 16931 (moteur XSLT 2 / Java, non embarquable) ; paiements partiels
+des factures (suppose un modèle de règlements : PDF, XML, statut 212 et e-reporting à revoir).
 
 ## 0.4.0
 
